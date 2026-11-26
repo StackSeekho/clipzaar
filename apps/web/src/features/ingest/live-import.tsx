@@ -11,7 +11,8 @@ import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
-import { parseYouTubeUrl, type ApiError } from "@/lib/api/client"
+import { parseYouTubeUrl, PREVIEW_FEATURES, type ApiError } from "@/lib/api/client"
+import { PreviewNotice } from "@/components/common/preview-notice"
 import { useCreateProject } from "@/lib/api/queries"
 import { DEFAULT_CLIP_SETTINGS } from "@/lib/mock/db"
 import type { ClipSettings } from "@/lib/types"
@@ -103,6 +104,11 @@ export function LiveImport() {
         </>
       }
     >
+      {PREVIEW_FEATURES.live && (
+        <PreviewNotice title="Live capture is a preview">
+          Stream capture and live clip suggestions arrive in a later phase. This screen shows the planned workflow; starting a capture is disabled for now.
+        </PreviewNotice>
+      )}
       <Card>
         <CardHeader>
           <CardTitle>Stream source</CardTitle>
@@ -214,7 +220,7 @@ export function LiveImport() {
         <Button variant="ghost" asChild>
           <Link href="/new">Cancel</Link>
         </Button>
-        <Button size="lg" onClick={onStart} disabled={create.isPending} className="bg-destructive text-white hover:bg-destructive/85">
+        <Button size="lg" onClick={onStart} disabled={create.isPending || PREVIEW_FEATURES.live} className="bg-destructive text-white hover:bg-destructive/85">
           {create.isPending ? <Loader2 className="animate-spin" /> : <Radio />}
           Start capture
         </Button>

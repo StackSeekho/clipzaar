@@ -70,7 +70,7 @@ function ActiveNavGroups() {
 function NavGroups({ pathname }: { pathname: string }) {
   const { setOpenMobile } = useSidebar()
   const jobs = useJobs()
-  const activeJobs = jobs.data?.jobs.filter((j) => j.status === "running" || j.status === "queued").length ?? 0
+  const activeJobs = jobs.data?.jobs.filter((j) => j.status === "preparing" || j.status === "processing" || j.status === "queued").length ?? 0
   return (
     <>
         {NAV_GROUPS.map((group) => (

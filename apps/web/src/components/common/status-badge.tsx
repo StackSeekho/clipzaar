@@ -43,12 +43,14 @@ export function ProjectStatusBadge({ status, className }: { status: ProjectStatu
 
 export function JobStatusBadge({ status }: { status: JobStatus }) {
   switch (status) {
-    case "running":
-      return <Pill tone="primary" icon={Loader2} label="Running" spin />
+    case "preparing":
+      return <Pill tone="info" icon={Loader2} label="Preparing" spin />
+    case "processing":
+      return <Pill tone="primary" icon={Loader2} label="Processing" spin />
     case "queued":
       return <Pill tone="neutral" icon={CircleDashed} label="Queued" />
-    case "succeeded":
-      return <Pill tone="success" icon={CheckCircle2} label="Succeeded" />
+    case "completed":
+      return <Pill tone="success" icon={CheckCircle2} label="Completed" />
     case "failed":
       return <Pill tone="danger" icon={XCircle} label="Failed" />
     case "cancelled":

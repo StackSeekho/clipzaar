@@ -10,6 +10,9 @@ export const SAMPLE_VIDEO = "/mock/sample.mp4"
 
 interface VideoThumbnailProps {
   hue: number
+  /** Real poster/thumbnail image; falls back to the generated gradient frame. */
+  src?: string | null
+  alt?: string
   aspect?: AspectPreset
   durationMs?: number
   /** Play the sample video on hover (clip previews). */
@@ -34,6 +37,8 @@ const aspectClass: Record<AspectPreset, string> = {
  */
 export function VideoThumbnail({
   hue,
+  src,
+  alt = "",
   aspect = "16:9",
   durationMs,
   previewOnHover,
@@ -65,15 +70,18 @@ export function VideoThumbnail({
         setPlaying(false)
       }}
     >
-      {/* subject silhouette */}
-      <div
-        aria-hidden
-        className="absolute bottom-0 h-[62%] w-[46%] -translate-x-1/2 rounded-t-full bg-black/25 blur-[1px]"
-        style={{ left: `${focusX}%` }}
-      >
-        <div className="absolute -top-[34%] left-1/2 size-[46%] -translate-x-1/2 rounded-full bg-black/25" />
-      </div>
-      <div aria-hidden className="absolute inset-0 bg-grid opacity-40 mix-blend-overlay" />
+      {src ? (
+        // eslint-disable-next-line @next/next/no-img-element -- local API media, not optimisable by next/image
+        <img src={src} alt={alt} loading="lazy" decoding="async" className="absolute inset-0 size-full object-cover" style={{ objectPosition: `${focusX}% 50%` }} />
+      ) : (
+        <>
+          {/* subject silhouette */}
+          <div aria-hidden className="absolute bottom-0 h-[62%] w-[46%] -translate-x-1/2 rounded-t-full bg-black/25 blur-[1px]" style={{ left: `${focusX}%` }}>
+            <div className="absolute -top-[34%] left-1/2 size-[46%] -translate-x-1/2 rounded-full bg-black/25" />
+          </div>
+          <div aria-hidden className="absolute inset-0 bg-grid opacity-40 mix-blend-overlay" />
+        </>
+      )}
 
       {previewOnHover && (
         <video
@@ -96,7 +104,7 @@ export function VideoThumbnail({
         </div>
       )}
 
-      {!overlay && !previewOnHover && (
+      {!overlay && !previewOnHover && !src && (
         <div className="absolute inset-0 grid place-items-center text-white/70">
           <Film className="size-6" />
         </div>

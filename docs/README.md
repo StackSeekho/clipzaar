@@ -31,6 +31,13 @@ Everything runs on the user's Mac. It uses no paid APIs, no hosted inference, an
 | 14 | [Testing Strategy](14-testing-strategy.md) | Unit, integration, e2e, golden, and benchmark tests |
 | 15 | [Implementation Milestones](15-implementation-milestones.md) | Phases, exit criteria, and the MVP cut line |
 
+### Implementation notes
+
+| Document | Contents |
+|----------|----------|
+| [API Reference](api.md) | Every endpoint in the implemented API, with request/response examples, error codes and statuses |
+| [Phase 2 Implementation](phase-2-implementation.md) | How to run it, backend layout, upload flow, job pipeline, failure handling, frontend integration, changes from this design, tests |
+
 ## Guiding principles
 
 1. **Local only.** Every model and binary runs on the user's machine. The only network traffic is fetching the source video (YouTube or a live stream) and the one-time model downloads.

@@ -1,6 +1,6 @@
 "use client"
 
-import { Brain, Check, Clapperboard, Crop, Download, FileSearch, Film, Loader2, Mic, ScanSearch, X } from "lucide-react"
+import { Brain, Check, Clapperboard, Crop, Download, FileSearch, Film, Images, Loader2, Mic, ScanSearch, X } from "lucide-react"
 import { ProgressBar } from "@/components/common/progress-bar"
 import { formatDuration } from "@/lib/format"
 import type { Stage, StageKey } from "@/lib/types"
@@ -16,6 +16,7 @@ const ICONS: Record<StageKey, React.ElementType> = {
   score: Brain,
   reframe: Crop,
   render: Clapperboard,
+  thumbnails: Images,
 }
 
 const DESCRIPTIONS: Record<StageKey, string> = {
@@ -27,6 +28,7 @@ const DESCRIPTIONS: Record<StageKey, string> = {
   score: "Heuristics + local LLM ranking",
   reframe: "MediaPipe face tracking for 9:16",
   render: "Captions, crop and encode",
+  thumbnails: "Poster frame and preview strip",
 }
 
 /** Vertical stage list with per-stage status, progress and timings. */

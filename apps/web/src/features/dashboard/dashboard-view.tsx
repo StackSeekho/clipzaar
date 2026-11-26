@@ -126,7 +126,7 @@ function ActiveWork() {
                   return (
                     <li key={p.id}>
                       <Link href={`/projects/${p.id}`} className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-3 transition-colors hover:bg-muted/50">
-                        <VideoThumbnail hue={p.hue} className="w-24 shrink-0 rounded-md" />
+                        <VideoThumbnail hue={p.hue} src={p.posterUrl} className="w-24 shrink-0 rounded-md" />
                         <div className="min-w-0 flex-1 space-y-1.5">
                           <div className="flex items-center gap-2">
                             <span className="truncate text-sm font-medium">{p.name}</span>

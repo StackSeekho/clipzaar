@@ -23,6 +23,8 @@
 
 ## 3. Disk-space guards
 
+> **Phase 2 status:** the hard floor is configurable and defaults to **2 GB**, with health warnings below 10 GB (`CLIPFORGE_MIN_FREE_BYTES`, `CLIPFORGE_WARN_FREE_BYTES`). Library layout so far: `uploads/<id>/`, `projects/<id>/{source,thumbs}/`, `tmp/<job_id>/`, `db/`.
+
 Checked with `shutil.disk_usage(CLIPFORGE_HOME)`:
 
 | Threshold (configurable) | Default | Behavior |

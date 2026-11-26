@@ -4,3 +4,4 @@ data/
 .env
 .env.*
 !.env.example
+apps/web/public/__e2e__/

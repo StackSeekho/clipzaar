@@ -57,6 +57,7 @@ const BASE_DURATIONS: Record<StageKey, number> = {
   score: 16 * SEC,
   reframe: 6 * SEC,
   render: 10 * SEC,
+  thumbnails: 4 * SEC,
 }
 
 export const DEFAULT_CLIP_SETTINGS: ClipSettings = {
@@ -146,6 +147,8 @@ function stageMessage(key: StageKey, p: number, rec: ProjectRecord): string {
       return "Tracking faces for 9:16 crop"
     case "render":
       return `Rendering clip ${Math.min(3, 1 + Math.floor(p * 3))} of 3`
+    case "thumbnails":
+      return "Generating thumbnails"
   }
 }
 
@@ -617,7 +620,7 @@ export function listJobs(): Job[] {
         projectId: p.id,
         projectName: p.name,
         type: "live_capture",
-        status: p.live.status === "ended" ? "succeeded" : "running",
+        status: p.live.status === "ended" ? "completed" : "processing",
         resourceClass: "live",
         priority: 100,
         progress: 0,
@@ -646,8 +649,8 @@ export function listJobs(): Job[] {
         startedAt: s.startedAt,
         finishedAt: s.finishedAt,
       } as const
-      if (s.state === "done") jobs.push({ ...common, status: "succeeded", progress: 1 })
-      else if (s.state === "running") jobs.push({ ...common, status: "running", progress: s.progress, message: s.message })
+      if (s.state === "done") jobs.push({ ...common, status: "completed", progress: 1 })
+      else if (s.state === "running") jobs.push({ ...common, status: s.key === "ingest" || s.key === "probe" ? "preparing" : "processing", progress: s.progress, message: s.message })
       else if (s.state === "failed")
         jobs.push({
           ...common,
@@ -675,7 +678,7 @@ export function listJobs(): Job[] {
           projectId: c.projectId,
           projectName: c.projectName,
           type: "render",
-          status: "running",
+          status: "processing",
           resourceClass: "ffmpeg",
           priority: 50,
           progress: clip.renderProgress ?? 0,
@@ -691,7 +694,7 @@ export function listJobs(): Job[] {
   jobs.push({
     id: "sys_gc",
     type: "gc",
-    status: "succeeded",
+    status: "completed",
     resourceClass: "system",
     priority: 0,
     progress: 1,
@@ -710,7 +713,7 @@ export function workerSlots(jobs: Job[]): WorkerSlot[] {
   return (Object.keys(totals) as ResourceClass[]).map((rc) => ({
     resourceClass: rc,
     total: totals[rc],
-    busy: Math.min(totals[rc], jobs.filter((j) => j.status === "running" && j.resourceClass === rc).length),
+    busy: Math.min(totals[rc], jobs.filter((j) => (j.status === "preparing" || j.status === "processing") && j.resourceClass === rc).length),
   }))
 }
 
@@ -816,6 +819,8 @@ export function liveSuggestions(rec: ProjectRecord, now = Date.now()): LiveSugge
 
 export interface CreateProjectInput {
   sourceType: SourceType
+  /** Set for uploads: the id returned by POST /api/uploads. */
+  uploadId?: string
   name: string
   sourceUrl?: string
   fileName?: string

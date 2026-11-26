@@ -10,6 +10,7 @@ const WEIGHTS: Record<Stage["key"], number> = {
   score: 0.2,
   reframe: 0.06,
   render: 0.1,
+  thumbnails: 0.6,
 }
 
 export function overallProgress(project: Project): number {

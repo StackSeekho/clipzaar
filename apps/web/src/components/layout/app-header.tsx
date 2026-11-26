@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils"
 import { useHydrated } from "@/components/common/client-gate"
 import { ROUTE_LABELS } from "./nav-config"
 import { MockScenarioMenu } from "./mock-scenario-menu"
+import { isMockMode } from "@/lib/api/client"
 
 function useCrumbs() {
   const pathname = usePathname()
@@ -65,7 +66,7 @@ export function AppHeader() {
         </Suspense>
       </Breadcrumb>
       <div className="flex items-center gap-1.5">
-        <MockScenarioMenu />
+        {isMockMode && <MockScenarioMenu />}
         <HealthIndicator />
         <Button size="sm" asChild className="ml-1">
           <Link href="/new">

@@ -20,6 +20,8 @@ import { SCENARIOS } from "@/components/layout/mock-scenario-menu"
 import { ClipSettingsPanel } from "@/features/ingest/clip-settings-panel"
 import { useHealth, useRunGc, useSaveSettings, useSettings, useStorage } from "@/lib/api/queries"
 import { type MockScenario, setScenario, useScenario } from "@/lib/mock/scenario"
+import { API_URL, DATA_MODE, PREVIEW_FEATURES } from "@/lib/api/client"
+import { PreviewNotice } from "@/components/common/preview-notice"
 import { formatBytes, formatRelative } from "@/lib/format"
 import type { AppSettings, QuotaMetricKey } from "@/lib/types"
 import { cn } from "@/lib/utils"
@@ -70,7 +72,12 @@ export function SettingsView() {
             </TabsTrigger>
           ))}
         </TabsList>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 space-y-6">
+          {PREVIEW_FEATURES.settings && tab !== "system" && tab !== "developer" && tab !== "storage" && (
+            <PreviewNotice title="Settings are stored locally in this browser session">
+              Saving settings to the backend arrives with the AI phases. System check and storage reflect the real backend.
+            </PreviewNotice>
+          )}
           {q.isPending || !draft ? (
             q.isError ? (
               <ErrorState error={q.error} onRetry={() => q.refetch()} title="Couldn't load settings" />
@@ -484,10 +491,27 @@ function SystemTab() {
 function DeveloperTab() {
   const scenario = useScenario()
   return (
+    <div className="space-y-6">
     <Card>
       <CardHeader>
+        <CardTitle>Data source</CardTitle>
+        <CardDescription>Set with NEXT_PUBLIC_DATA_MODE (api | mock) and NEXT_PUBLIC_API_URL in apps/web/.env.local.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-2 text-sm">
+        <div className="flex justify-between gap-4">
+          <span className="text-muted-foreground">Mode</span>
+          <span className="font-mono">{DATA_MODE}</span>
+        </div>
+        <div className="flex justify-between gap-4">
+          <span className="text-muted-foreground">Backend</span>
+          <span className="font-mono">{API_URL}</span>
+        </div>
+      </CardContent>
+    </Card>
+    <Card className={DATA_MODE === "api" ? "opacity-60" : undefined}>
+      <CardHeader>
         <CardTitle>Mock data scenario</CardTitle>
-        <CardDescription>Phase 1 runs entirely on mock data. Force a scenario to review loading, empty and error states on every screen.</CardDescription>
+        <CardDescription>Only applies in mock mode (and to preview features). Force a scenario to review loading, empty and error states.</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-2 sm:grid-cols-2">
         {SCENARIOS.map((s) => (
@@ -504,6 +528,7 @@ function DeveloperTab() {
         ))}
       </CardContent>
     </Card>
+    </div>
   )
 }
 

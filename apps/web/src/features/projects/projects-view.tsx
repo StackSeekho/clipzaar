@@ -168,7 +168,7 @@ function ProjectTable({ projects }: { projects: Project[] }) {
             <TableRow key={p.id} className="cursor-pointer">
               <TableCell>
                 <Link href={`/projects/${p.id}`} className="flex items-center gap-3">
-                  <VideoThumbnail hue={p.hue} className="w-16 shrink-0 rounded" />
+                  <VideoThumbnail hue={p.hue} src={p.posterUrl} className="w-16 shrink-0 rounded" />
                   <span className="min-w-0">
                     <span className="block max-w-[16rem] truncate font-medium">{p.name}</span>
                     <span className="flex items-center gap-2 text-xs text-muted-foreground">

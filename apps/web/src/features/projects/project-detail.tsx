@@ -38,13 +38,14 @@ import { ProjectStatusBadge } from "@/components/common/status-badge"
 import { VideoThumbnail } from "@/components/common/video-thumbnail"
 import { ClipCard, ClipGrid, ClipGridSkeleton } from "@/features/clips/clip-card"
 import { LivePanel } from "@/features/live/live-panel"
-import type { ApiError } from "@/lib/api/client"
+import { PREVIEW_FEATURES, type ApiError } from "@/lib/api/client"
 import { useClips, useProject, useProjectActions, useProjectEvents, useTranscript } from "@/lib/api/queries"
 import { formatBytes, formatDateTime, formatDuration, formatRelative, formatTimecode } from "@/lib/format"
 import type { Project } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { PipelineTracker } from "./pipeline-tracker"
 import { currentStage, overallProgress } from "./progress"
+import { MediaDetails, SourcePreview } from "./source-preview"
 
 export function ProjectDetail() {
   const { id } = useParams<{ id: string }>()
@@ -82,6 +83,8 @@ function ProjectDetailContent({ project }: { project: Project }) {
   const isLive = project.sourceType === "live"
   const progress = overallProgress(project)
   const stage = currentStage(project)
+  const hasSourcePreview = project.sourceType === "upload" && !isLive && "thumbnails" in project
+  const hasTranscript = !isLive && project.stages.some((s) => s.key === "transcribe")
 
   return (
     <PageContainer className="space-y-6">
@@ -97,6 +100,20 @@ function ProjectDetailContent({ project }: { project: Project }) {
             <Button size="sm" variant="outline" onClick={() => toast.success("Re-scoring queued", { description: "Clips will be re-ranked with your local LLM." })}>
               <RotateCcw /> Re-score with AI
             </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {project.warnings && project.warnings.length > 0 && (
+        <Alert className="border-warning/40 bg-warning/5">
+          <AlertTriangle className="text-warning" />
+          <AlertTitle>Heads up about this video</AlertTitle>
+          <AlertDescription>
+            <ul className="list-disc space-y-0.5 pl-4">
+              {project.warnings.map((w) => (
+                <li key={w}>{w.split(": ").slice(1).join(": ") || w}</li>
+              ))}
+            </ul>
           </AlertDescription>
         </Alert>
       )}
@@ -117,18 +134,24 @@ function ProjectDetailContent({ project }: { project: Project }) {
       {isLive && project.live && <LivePanel project={project} />}
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <Tabs defaultValue="clips" className="min-w-0 gap-4">
+        <Tabs defaultValue={hasSourcePreview ? "overview" : "clips"} className="min-w-0 gap-4">
           <TabsList>
+            {hasSourcePreview && <TabsTrigger value="overview">Overview</TabsTrigger>}
             <TabsTrigger value="clips">
               Clips <span className="ml-1 text-xs text-muted-foreground tabular-nums">{project.clipCount}</span>
             </TabsTrigger>
-            {!isLive && <TabsTrigger value="transcript">Transcript</TabsTrigger>}
+            {hasTranscript && <TabsTrigger value="transcript">Transcript</TabsTrigger>}
             <TabsTrigger value="activity">Activity</TabsTrigger>
           </TabsList>
+          {hasSourcePreview && (
+            <TabsContent value="overview">
+              <SourcePreview project={project} />
+            </TabsContent>
+          )}
           <TabsContent value="clips">
             <ProjectClips project={project} />
           </TabsContent>
-          {!isLive && (
+          {hasTranscript && (
             <TabsContent value="transcript">
               <TranscriptPanel project={project} />
             </TabsContent>
@@ -150,6 +173,7 @@ function ProjectDetailContent({ project }: { project: Project }) {
             </Card>
           )}
           <SourceDetails project={project} />
+          <MediaDetails project={project} />
         </aside>
       </div>
     </PageContainer>
@@ -170,7 +194,7 @@ function ProjectHeader({ project }: { project: Project }) {
         </Link>
       </Button>
       <div className="flex flex-col gap-4 md:flex-row md:items-center">
-        <VideoThumbnail hue={project.hue} durationMs={project.durationMs || undefined} className="w-full shrink-0 md:w-48" />
+        <VideoThumbnail hue={project.hue} src={project.posterUrl} durationMs={project.durationMs || undefined} className="w-full shrink-0 md:w-48" />
         <div className="min-w-0 flex-1 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <ProjectStatusBadge status={project.status} />
@@ -192,7 +216,7 @@ function ProjectHeader({ project }: { project: Project }) {
               {actions.cancel.isPending ? <Loader2 className="animate-spin" /> : <Ban />} Cancel
             </Button>
           )}
-          {project.status === "ready" && (
+          {project.status === "ready" && !PREVIEW_FEATURES.clips && (
             <Button asChild>
               <Link href={`/clips?project=${project.id}`}>
                 <Clapperboard /> Open in gallery
@@ -274,6 +298,15 @@ function ProjectClips({ project }: { project: Project }) {
   }
   if (project.status === "failed" || project.status === "cancelled")
     return <EmptyState compact icon={Clapperboard} title="No clips" description="Retry processing to generate clips for this project." />
+  if (PREVIEW_FEATURES.clips && project.sourceType === "upload")
+    return (
+      <EmptyState
+        compact
+        icon={Brain}
+        title="AI clip detection is coming next"
+        description="This video is imported and analyzed. Transcription and clip scoring arrive in the next phases — clips will appear here automatically."
+      />
+    )
   return (
     <QueryView
       query={clips}

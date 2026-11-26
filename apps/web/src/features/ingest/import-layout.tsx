@@ -112,7 +112,7 @@ export function QuotaEstimate({ metric = "source_minutes", amount, label }: { me
               <>This needs {amount} {m.unit} — more than today&apos;s remaining {remaining}.</>
             ) : (
               <>
-                This project uses <span className="font-medium text-foreground">{amount} {m.unit}</span>
+                This needs <span className="font-medium text-foreground">{amount} {m.unit}</span>
                 {unlimited ? "." : ` of the ${remaining} remaining.`}
               </>
             )

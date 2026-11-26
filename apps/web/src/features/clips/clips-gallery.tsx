@@ -13,6 +13,7 @@ import { Slider } from "@/components/ui/slider"
 import { PageContainer, PageHeader } from "@/components/common/page-header"
 import { EmptyState, QueryView } from "@/components/common/states"
 import { useClipActions, useClips, useProjects } from "@/lib/api/queries"
+import { PREVIEW_FEATURES } from "@/lib/api/client"
 import type { Clip, ClipStatus } from "@/lib/types"
 import { ClipCard, ClipGrid, ClipGridSkeleton } from "./clip-card"
 
@@ -195,7 +196,7 @@ export function ClipsGallery() {
           <EmptyState
             icon={Clapperboard}
             title="No clips yet"
-            description="Clips show up here once a project finishes processing."
+            description={PREVIEW_FEATURES.clips ? "AI clip detection arrives in a later phase. Your uploaded videos are imported and analyzed — clips will appear here once scoring is available." : "Clips show up here once a project finishes processing."}
             action={
               <Button asChild>
                 <Link href="/new">Create a project</Link>

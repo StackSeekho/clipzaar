@@ -23,6 +23,7 @@ export type StageKey =
   | "score"
   | "reframe"
   | "render"
+  | "thumbnails"
 
 export type StageState = "pending" | "running" | "done" | "failed" | "skipped"
 
@@ -89,6 +90,62 @@ export interface Project {
   error?: ApiErrorInfo
   degraded?: string[]
   live?: LiveInfo
+  // Real backend (Phase 2+)
+  width?: number | null
+  height?: number | null
+  hasAudio?: boolean | null
+  warnings?: string[]
+  media?: MediaInfo | null
+  posterUrl?: string | null
+  sourceVideoUrl?: string | null
+  thumbnails?: Thumbnail[]
+  job?: Job | null
+}
+
+export interface Thumbnail {
+  id: string
+  url: string
+  tMs: number | null
+  width: number | null
+  height: number | null
+}
+
+/** ffprobe-derived metadata (apps/api clipforge.media.probe.MediaInfo, camelCased). */
+export interface MediaInfo {
+  container: string
+  formatLongName: string | null
+  durationMs: number
+  sizeBytes: number
+  bitRate: number | null
+  hasAudio: boolean
+  video: {
+    codec: string
+    profile: string | null
+    pixFmt: string | null
+    codedWidth: number
+    codedHeight: number
+    width: number
+    height: number
+    rotation: number
+    fps: number
+    avgFps: number
+    vfr: boolean
+    bitRate: number | null
+    colorTransfer: string | null
+    hdr: boolean
+  }
+  audio: { index: number; codec: string; channels: number; channelLayout: string | null; sampleRate: number; bitRate: number | null; language: string | null }[]
+}
+
+export interface UploadResult {
+  uploadId: string | null
+  filename: string
+  sizeBytes: number
+  status: "accepted" | "rejected"
+  error: { code: string; message: string } | null
+  warnings: string[]
+  media: MediaInfo | null
+  duplicateOf: { project_id: string; name: string } | null
 }
 
 export type ClipStatus = "selected" | "rendering" | "rendered" | "exported" | "discarded"
@@ -134,9 +191,9 @@ export interface Clip {
   createdAt: number
 }
 
-export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled"
+export type JobStatus = "queued" | "preparing" | "processing" | "completed" | "failed" | "cancelled"
 export type ResourceClass = "io" | "ffmpeg" | "ml" | "cv" | "live" | "system"
-export type JobType = StageKey | "export" | "live_capture" | "gc"
+export type JobType = StageKey | "export" | "live_capture" | "gc" | "ingest_upload"
 
 export interface Job {
   id: string
@@ -151,9 +208,11 @@ export interface Job {
   attempts: number
   maxAttempts: number
   createdAt: number
-  startedAt?: number
-  finishedAt?: number
-  error?: ApiErrorInfo
+  startedAt?: number | null
+  finishedAt?: number | null
+  error?: ApiErrorInfo | null
+  stage?: string | null
+  cancelRequested?: boolean
 }
 
 export interface WorkerSlot {
@@ -215,7 +274,7 @@ export interface UsageSummary {
 }
 
 export interface StorageCategory {
-  key: "sources" | "proxies" | "renders" | "live" | "models" | "artifacts"
+  key: string
   label: string
   bytes: number
 }

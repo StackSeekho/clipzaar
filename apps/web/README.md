@@ -1,7 +1,7 @@
-# ClipForge AI — Web (Phase 1)
+# ClipForge AI — Web
 
 Next.js 16 (App Router, Cache Components) + TypeScript + Tailwind v4 + shadcn/ui (Radix, Nova preset) + Lucide.
-Phase 1 is **frontend only**: every screen runs on an in-memory mock backend. No AI processing yet.
+By default the app talks to the FastAPI backend in `apps/api` (projects, uploads, jobs, health, storage, usage). Features the backend doesn't have yet (YouTube, live, clips, settings) run on the in-memory mock and are marked *preview*. Set `NEXT_PUBLIC_DATA_MODE=mock` to run everything on the mock (see `.env.example`).
 
 ```bash
 pnpm install
@@ -32,12 +32,12 @@ src/
   components/common/   reusable app components: thumbnails, status badges, progress, empty/error states, QueryView
   components/layout/   sidebar, header, mock-scenario menu
   lib/types.ts         domain types mirroring docs/05-database-schema.md
-  lib/api/client.ts    the ONLY data-access surface — Phase 2 swaps mock calls for FastAPI fetches here
+  lib/api/client.ts    the ONLY data-access surface; picks http-client.ts (FastAPI) or mock-client.ts
   lib/api/queries.ts   TanStack Query hooks + mutations (polling stands in for SSE)
   lib/mock/            in-memory backend: seed data and a pipeline simulator that advances over time
 ```
 
-## Mock data
+## Mock data (mock mode and preview features)
 
 - Projects move through the pipeline in real time (ingest → … → render); the live session keeps capturing.
 - Creating projects, cancel/retry, rendering, marking live moments and the daily quota all work against the mock.

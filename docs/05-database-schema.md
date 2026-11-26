@@ -1,5 +1,7 @@
 # 05 — Database Schema (SQLite)
 
+> **Phase 2 status:** `uploads`, `projects`, `media_assets`, `jobs`, `job_events` and `workers` are implemented (`apps/api/src/clipforge/db/models.py`). Job statuses are `queued · preparing · processing · completed · failed · cancelled`. The rest of the tables arrive with the phases that need them. See [phase-2-implementation.md](phase-2-implementation.md).
+
 ## 1. Conventions
 
 * Primary keys are **ULID text** (`TEXT PRIMARY KEY`, 26 characters).

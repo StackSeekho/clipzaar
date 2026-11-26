@@ -32,6 +32,8 @@ const JOB_META: Record<JobType, { label: string; icon: React.ElementType }> = {
   export: { label: "Export", icon: Upload },
   live_capture: { label: "Live capture", icon: Radio },
   gc: { label: "Storage cleanup", icon: Trash2 },
+  thumbnails: { label: "Thumbnails", icon: Film },
+  ingest_upload: { label: "Import & analyze", icon: Upload },
 }
 
 const CLASS_META: Record<ResourceClass, { label: string; hint: string }> = {
@@ -46,7 +48,7 @@ const CLASS_META: Record<ResourceClass, { label: string; hint: string }> = {
 type Filter = "active" | "failed" | "done" | "all"
 
 const inFilter = (s: JobStatus, f: Filter) =>
-  f === "all" || (f === "active" && (s === "running" || s === "queued")) || (f === "failed" && (s === "failed" || s === "cancelled")) || (f === "done" && s === "succeeded")
+  f === "all" || (f === "active" && (s === "preparing" || s === "processing" || s === "queued")) || (f === "failed" && (s === "failed" || s === "cancelled")) || (f === "done" && s === "completed")
 
 export function QueueView() {
   const q = useJobs()
@@ -56,7 +58,7 @@ export function QueueView() {
     <PageContainer>
       <PageHeader
         title="Processing queue"
-        description="Every pipeline stage runs as its own job on the local worker. Memory-heavy jobs (Whisper, LLM) never run at the same time."
+        description="Processing runs as jobs on the local worker — retried automatically on transient errors and resumed if the worker restarts."
       />
 
       {q.isPending ? (
@@ -173,7 +175,7 @@ function JobTable({ jobs }: { jobs: Job[] }) {
           {jobs.map((job) => {
             const meta = JOB_META[job.type]
             const elapsed = job.startedAt ? (job.finishedAt ?? now) - job.startedAt : undefined
-            const canCancel = (job.status === "running" || job.status === "queued") && job.type !== "live_capture" && job.type !== "gc" && !job.id.endsWith("_render")
+            const canCancel = (job.status === "preparing" || job.status === "processing" || job.status === "queued") && job.type !== "live_capture" && job.type !== "gc" && !job.id.endsWith("_render")
             const canRetry = job.status === "failed" || job.status === "cancelled"
             return (
               <TableRow key={job.id}>
@@ -202,14 +204,14 @@ function JobTable({ jobs }: { jobs: Job[] }) {
                     {job.type !== "live_capture" && (
                       <ProgressBar
                         value={job.progress}
-                        tone={job.status === "failed" ? "destructive" : job.status === "succeeded" ? "success" : job.status === "cancelled" ? "muted" : "primary"}
-                        animated={job.status === "running"}
+                        tone={job.status === "failed" ? "destructive" : job.status === "completed" ? "success" : job.status === "cancelled" ? "muted" : "primary"}
+                        animated={job.status === "preparing" || job.status === "processing"}
                         size="xs"
                         label={`${meta.label} progress`}
                       />
                     )}
                     <p className={cn("max-w-[22rem] truncate text-xs", job.status === "failed" ? "text-destructive" : "text-muted-foreground")}>
-                      {job.error ? `${job.error.code}: ${job.error.message}` : (job.message ?? (job.status === "succeeded" ? "Completed" : ""))}
+                      {job.error ? `${job.error.code}: ${job.error.message}` : (job.message ?? (job.status === "completed" ? "Completed" : ""))}
                     </p>
                   </div>
                 </TableCell>

@@ -21,6 +21,7 @@ export function ProjectCard({ project, className }: { project: Project; classNam
       <Card className="gap-0 overflow-hidden p-0 transition-all group-hover:-translate-y-0.5 group-hover:border-primary/40 group-hover:shadow-lg group-hover:shadow-primary/5">
         <VideoThumbnail
           hue={project.hue}
+          src={project.posterUrl}
           durationMs={project.durationMs || undefined}
           rounded={false}
           overlay={

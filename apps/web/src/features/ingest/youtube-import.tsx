@@ -13,7 +13,8 @@ import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { VideoThumbnail } from "@/components/common/video-thumbnail"
-import { api, parseYouTubeUrl, type ApiError } from "@/lib/api/client"
+import { api, parseYouTubeUrl, PREVIEW_FEATURES, type ApiError } from "@/lib/api/client"
+import { PreviewNotice } from "@/components/common/preview-notice"
 import { useCreateProject } from "@/lib/api/queries"
 import { DEFAULT_CLIP_SETTINGS } from "@/lib/mock/db"
 import { formatDuration } from "@/lib/format"
@@ -83,6 +84,11 @@ export function YouTubeImport() {
         </>
       }
     >
+      {PREVIEW_FEATURES.youtube && (
+        <PreviewNotice title="YouTube import is a preview">
+          Downloading with yt-dlp arrives in a later phase. You can try link inspection here (mock data), but projects can only be created from <Link href="/new/upload" className="underline">uploaded files</Link> for now.
+        </PreviewNotice>
+      )}
       <Card>
         <CardHeader>
           <CardTitle>Video link</CardTitle>
@@ -205,7 +211,7 @@ export function YouTubeImport() {
             <Button variant="ghost" asChild>
               <Link href="/new">Cancel</Link>
             </Button>
-            <Button size="lg" onClick={onCreate} disabled={create.isPending}>
+            <Button size="lg" onClick={onCreate} disabled={create.isPending || PREVIEW_FEATURES.youtube}>
               {create.isPending ? <Loader2 className="animate-spin" /> : <Sparkles />}
               Create clips
             </Button>

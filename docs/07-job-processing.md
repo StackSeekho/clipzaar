@@ -1,5 +1,7 @@
 # 07 — Job Processing Architecture
 
+> **Phase 2 status:** implemented in `apps/api/src/clipforge/jobs/`. The status names are `queued → preparing → processing → completed | failed | cancelled` (instead of `running`/`succeeded`). The worker runs embedded in the API by default, or standalone with `clipforge worker`. Progress uses polling for now (SSE is still planned). Details: [phase-2-implementation.md](phase-2-implementation.md) §4–5.
+
 ## 1. Goals
 
 * Long, CPU- and RAM-heavy work runs **outside** the API process.
