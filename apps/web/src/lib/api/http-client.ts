@@ -5,7 +5,7 @@
  *  - sends X-ClipForge-Client, required on state-changing requests
  *  - maps the `{ error: { code, message, retryable } }` envelope to ApiError
  */
-import type { DashboardSummary, HealthCheck, Job, Project, ProjectEvent, StorageSummary, UploadResult, UsageSummary, WorkerSlot, YouTubeInspectResult } from "@/lib/types"
+import type { CreateRecordingInput, LiveAIConfigInput, LiveAIState, LiveClip, LiveClipStatus, LiveTranscriptChunk, Recording, SourceCheck, DashboardSummary, HealthCheck, Job, Project, ProjectEvent, StorageSummary, UploadResult, UsageSummary, WorkerSlot, YouTubeInspectResult } from "@/lib/types"
 import type { CreateProjectInput } from "@/lib/mock/db"
 import { ApiError } from "./errors"
 
@@ -60,6 +60,17 @@ function normalizeProject(p: Project): Project {
     thumbnails: (p.thumbnails ?? []).map((t) => ({ ...t, url: absoluteUrl(t.url)! })),
   }
 }
+
+function normalizeRecording(r: Recording): Recording {
+  return { ...r, fileUrl: absoluteUrl(r.fileUrl) }
+}
+
+function normalizeClip(c: LiveClip): LiveClip {
+  return { ...c, fileUrl: absoluteUrl(c.fileUrl), thumbnailUrl: absoluteUrl(c.thumbnailUrl), captionsUrl: absoluteUrl(c.captionsUrl) }
+}
+
+const rid = (id: string) => `/api/recordings/${encodeURIComponent(id)}`
+const cid = (id: string) => `/api/clips/${encodeURIComponent(id)}`
 
 interface JobList {
   jobs: Job[]
@@ -148,6 +159,37 @@ export const httpApi = {
       signal?.addEventListener("abort", () => xhr.abort(), { once: true })
       xhr.send(form)
     }),
+  // -- live recordings ----------------------------------------------------------------
+  validateLiveSource: (body: { sourceType?: string; url?: string }) => http<SourceCheck>("/api/recordings/validate", { method: "POST", body: JSON.stringify(body) }),
+  listRecordings: async (): Promise<Recording[]> => (await http<Recording[]>("/api/recordings")).map(normalizeRecording),
+  getRecording: async (id: string): Promise<Recording> => normalizeRecording(await http<Recording>(`/api/recordings/${encodeURIComponent(id)}`)),
+  createRecording: async (input: CreateRecordingInput): Promise<Recording> => normalizeRecording(await http<Recording>("/api/recordings", { method: "POST", body: JSON.stringify(input) })),
+  stopRecording: async (id: string) => normalizeRecording(await http<Recording>(`/api/recordings/${encodeURIComponent(id)}/stop`, { method: "POST" })),
+  finalizeRecording: async (id: string) => normalizeRecording(await http<Recording>(`/api/recordings/${encodeURIComponent(id)}/finalize`, { method: "POST" })),
+  convertRecording: async (id: string, name?: string) => normalizeProject(await http<Project>(`/api/recordings/${encodeURIComponent(id)}/convert`, { method: "POST", body: JSON.stringify({ name }) })),
+  deleteRecording: async (id: string) => {
+    await http(`/api/recordings/${encodeURIComponent(id)}`, { method: "DELETE" })
+  },
+  recordingEvents: (id: string) => http<ProjectEvent[]>(`/api/recordings/${encodeURIComponent(id)}/events`),
+
+  // -- live AI (Phase 4B) -----------------------------------------------------------------
+  liveAiState: (id: string) => http<LiveAIState>(`${rid(id)}/ai`),
+  updateLiveAi: (id: string, body: LiveAIConfigInput) => http<LiveAIState>(`${rid(id)}/ai`, { method: "PATCH", body: JSON.stringify(body) }),
+  recordingTranscript: async (id: string): Promise<LiveTranscriptChunk[]> => (await http<{ chunks: LiveTranscriptChunk[] }>(`${rid(id)}/transcript?limit=80`)).chunks,
+  recordingClips: async (id: string, includeDiscarded = false): Promise<LiveClip[]> => (await http<LiveClip[]>(`${rid(id)}/clips?includeDiscarded=${includeDiscarded}`)).map(normalizeClip),
+  markRecordingMoment: async (id: string, body: { durationS: number; title?: string; render?: boolean }) => normalizeClip(await http<LiveClip>(`${rid(id)}/clips`, { method: "POST", body: JSON.stringify(body) })),
+  listLiveClips: async (status?: LiveClipStatus[]): Promise<LiveClip[]> => {
+    const qs = (status ?? []).map((s) => `status=${s}`).join("&")
+    return (await http<LiveClip[]>(`/api/clips${qs ? `?${qs}` : ""}`)).map(normalizeClip)
+  },
+  renderLiveClip: async (id: string) => normalizeClip(await http<LiveClip>(`${cid(id)}/render`, { method: "POST" })),
+  discardLiveClip: async (id: string) => normalizeClip(await http<LiveClip>(`${cid(id)}/discard`, { method: "POST" })),
+  restoreLiveClip: async (id: string) => normalizeClip(await http<LiveClip>(`${cid(id)}/restore`, { method: "POST" })),
+  updateLiveClip: async (id: string, body: { title?: string; startMs?: number; endMs?: number; aspect?: string }) => normalizeClip(await http<LiveClip>(cid(id), { method: "PATCH", body: JSON.stringify(body) })),
+  deleteLiveClip: async (id: string) => {
+    await http(cid(id), { method: "DELETE" })
+  },
+
   discardUpload: async (uploadId: string) => {
     await http(`/api/uploads/${encodeURIComponent(uploadId)}`, { method: "DELETE" })
   },

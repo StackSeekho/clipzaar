@@ -19,7 +19,7 @@ export const api: typeof mockApi = isMockMode ? mockApi : { ...mockApi, ...httpA
 /** Features that are still mock-only while running against the real backend. */
 export const PREVIEW_FEATURES = {
   youtube: false, // implemented in Phase 3
-  live: !isMockMode,
+  live: false, // live recording implemented in Phase 4A (real-time clipping comes later)
   clips: !isMockMode,
   settings: !isMockMode,
 }

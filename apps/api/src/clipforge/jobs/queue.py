@@ -83,26 +83,26 @@ def enqueue(session: Session, *, type: str, project_id: str | None, payload: dic
     return job
 
 
-def claim(worker_id: str, lease_s: int) -> Job | None:
+def claim(worker_id: str, lease_s: int, *, only_types: tuple[str, ...] | None = None, exclude_types: tuple[str, ...] | None = None) -> Job | None:
     """Atomically take the highest-priority runnable job. One UPDATE … RETURNING statement,
     so two workers can never claim the same row."""
     ts = now_ms()
     with write_session() as s:
         row = s.execute(
             text(
-                """
+                f"""
                 UPDATE jobs SET status = 'preparing', lease_owner = :w, lease_expires_at = :exp,
                        attempts = attempts + 1, started_at = COALESCE(started_at, :now), updated_at = :now,
                        message = 'Starting', error_code = NULL, error_message = NULL
                 WHERE id = (
                     SELECT id FROM jobs
-                    WHERE status = 'queued' AND run_after <= :now AND cancel_requested = 0
+                    WHERE status = 'queued' AND run_after <= :now AND cancel_requested = 0 {_type_filter(only_types, exclude_types)}
                     ORDER BY priority DESC, created_at ASC LIMIT 1
                 )
                 RETURNING id
                 """
             ),
-            {"w": worker_id, "exp": ts + lease_s * 1000, "now": ts},
+            {"w": worker_id, "exp": ts + lease_s * 1000, "now": ts, **{f"t{i}": t for i, t in enumerate((only_types or ()) + (exclude_types or ()))}},
         ).first()
         if row is None:
             return None
@@ -112,6 +112,30 @@ def claim(worker_id: str, lease_s: int) -> Job | None:
         sync_project(s, job)
         s.expunge(job)
         return job
+
+
+def _type_filter(only: tuple[str, ...] | None, exclude: tuple[str, ...] | None) -> str:
+    """Bound-parameter type filter (t0, t1, … in the order only_types then exclude_types)."""
+    parts, i = [], 0
+    if only:
+        parts.append("AND type IN (" + ", ".join(f":t{i + k}" for k in range(len(only))) + ")")
+        i += len(only)
+    if exclude:
+        parts.append("AND type NOT IN (" + ", ".join(f":t{i + k}" for k in range(len(exclude))) + ")")
+    return " ".join(parts)
+
+
+def suspend(job_id: str, worker_id: str, message: str) -> None:
+    """Give the job back without spending an attempt (graceful worker shutdown)."""
+    with write_session() as s:
+        job = _owned(s, job_id, worker_id)
+        job.status, job.run_after = "queued", 0
+        job.attempts = max(0, job.attempts - 1)
+        job.lease_owner = job.lease_expires_at = None
+        job.message = message
+        job.updated_at = now_ms()
+        add_event(s, job, message, kind="status", level="warn")
+        sync_project(s, job)
 
 
 def _owned(s: Session, job_id: str, worker_id: str) -> Job:

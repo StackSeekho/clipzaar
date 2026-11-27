@@ -4,7 +4,7 @@ import { useMutation, useQuery as useRQ, useQueryClient, type DefaultError, type
 import { useHydrated } from "@/components/common/client-gate"
 import { toast } from "sonner"
 import { api, type ApiError, type CreateProjectInput } from "./client"
-import type { AppSettings, Clip, Job } from "@/lib/types"
+import type { AppSettings, Clip, CreateRecordingInput, Job, LiveAIConfigInput, LiveClip, LiveClipStatus } from "@/lib/types"
 
 export const qk = {
   all: ["clipforge"] as const,
@@ -225,4 +225,109 @@ export function useRunGc() {
       toast.success("Cleanup finished", { description: `Reclaimed ${(r.reclaimedBytes / 1024 ** 3).toFixed(1)} GB` })
     },
   })
+}
+
+
+// -- live recordings ----------------------------------------------------------------
+
+const ACTIVE_RECORDING = ["queued", "connecting", "waiting", "recording", "reconnecting", "stopping", "finalizing"]
+
+export function isRecordingActive(status?: string) {
+  return !!status && ACTIVE_RECORDING.includes(status)
+}
+
+export function useRecordings() {
+  return useQuery({
+    queryKey: [...qk.all, "recordings"],
+    queryFn: api.listRecordings,
+    refetchInterval: (q) => (q.state.data?.some((r) => isRecordingActive(r.status)) ? 1500 : 5000),
+  })
+}
+
+export function useRecording(id: string) {
+  return useQuery({
+    queryKey: [...qk.all, "recording", id],
+    queryFn: () => api.getRecording(id),
+    refetchInterval: (q) => (isRecordingActive(q.state.data?.status) || q.state.data?.projectStatus === "processing" || q.state.data?.projectStatus === "queued" ? 1000 : false),
+    retry: (count, err) => (err as ApiError).code !== "NOT_FOUND" && count < 2,
+  })
+}
+
+export function useRecordingEvents(id: string, active: boolean) {
+  return useQuery({ queryKey: [...qk.all, "recording", id, "events"], queryFn: () => api.recordingEvents(id), refetchInterval: active ? 2000 : false })
+}
+
+export function useRecordingActions(id: string) {
+  const invalidate = useInvalidateAll()
+  return {
+    stop: useMutation({ mutationFn: () => api.stopRecording(id), onSuccess: () => { invalidate(); toast("Stopping…", { description: "Finishing the current segment and saving the recording." }) }, onError: errorToast }),
+    finalize: useMutation({ mutationFn: () => api.finalizeRecording(id), onSuccess: () => { invalidate(); toast("Finalizing again") }, onError: errorToast }),
+    convert: useMutation({ mutationFn: (name?: string) => api.convertRecording(id, name), onSuccess: () => { invalidate(); toast.success("Project created", { description: "The recording is being processed." }) }, onError: errorToast }),
+    remove: useMutation({ mutationFn: () => api.deleteRecording(id), onSuccess: () => { invalidate(); toast("Recording deleted") }, onError: errorToast }),
+  }
+}
+
+export function useCreateRecording() {
+  const invalidate = useInvalidateAll()
+  return useMutation({ mutationFn: (input: CreateRecordingInput) => api.createRecording(input), onSuccess: () => invalidate() })
+}
+
+
+// -- live AI (Phase 4B) -----------------------------------------------------------------
+
+const AI_RUNNING = ["starting", "listening", "transcribing", "analyzing", "catching_up"]
+
+export function isAiRunning(status?: string) {
+  return !!status && AI_RUNNING.includes(status)
+}
+
+export function useLiveAi(id: string, poll: boolean) {
+  return useQuery({ queryKey: [...qk.all, "recording", id, "ai"], queryFn: () => api.liveAiState(id), refetchInterval: (q) => (poll || isAiRunning(q.state.data?.status) ? 2000 : false) })
+}
+
+export function useLiveTranscript(id: string, poll: boolean) {
+  return useQuery({ queryKey: [...qk.all, "recording", id, "transcript"], queryFn: () => api.recordingTranscript(id), refetchInterval: poll ? 3000 : false })
+}
+
+export function useRecordingClips(id: string, poll: boolean) {
+  return useQuery({
+    queryKey: [...qk.all, "recording", id, "clips"],
+    queryFn: () => api.recordingClips(id, true),
+    refetchInterval: (q) => (poll || q.state.data?.some((c) => c.status === "rendering") ? 2000 : false),
+  })
+}
+
+export function useLiveClips(status?: LiveClipStatus[], enabled = true) {
+  return useQuery({
+    queryKey: [...qk.all, "live-clips", status?.join(",") ?? "all"],
+    queryFn: () => api.listLiveClips(status),
+    enabled,
+    refetchInterval: (q) => (q.state.data?.some((c: LiveClip) => c.status === "rendering") ? 2000 : 10000),
+  })
+}
+
+export function useLiveAiActions(recordingId: string) {
+  const invalidate = useInvalidateAll()
+  return {
+    update: useMutation({ mutationFn: (body: LiveAIConfigInput) => api.updateLiveAi(recordingId, body), onSuccess: () => invalidate(), onError: errorToast }),
+    mark: useMutation({
+      mutationFn: (body: { durationS: number; title?: string; render?: boolean }) => api.markRecordingMoment(recordingId, body),
+      onSuccess: (c) => {
+        invalidate()
+        toast.success("Moment marked", { description: `${Math.round(c.durationMs / 1000)}s ending at the live edge${c.status === "rendering" ? " — rendering now" : ""}.` })
+      },
+      onError: errorToast,
+    }),
+  }
+}
+
+export function useLiveClipActions() {
+  const invalidate = useInvalidateAll()
+  return {
+    render: useMutation({ mutationFn: (id: string) => api.renderLiveClip(id), onSuccess: () => { invalidate(); toast("Rendering clip", { description: "It renders in the background; you can keep working." }) }, onError: errorToast }),
+    discard: useMutation({ mutationFn: (id: string) => api.discardLiveClip(id), onSuccess: () => invalidate(), onError: errorToast }),
+    restore: useMutation({ mutationFn: (id: string) => api.restoreLiveClip(id), onSuccess: () => invalidate(), onError: errorToast }),
+    update: useMutation({ mutationFn: (v: { id: string; title?: string; startMs?: number; endMs?: number; aspect?: string }) => api.updateLiveClip(v.id, v), onSuccess: () => invalidate(), onError: errorToast }),
+    remove: useMutation({ mutationFn: (id: string) => api.deleteLiveClip(id), onSuccess: () => { invalidate(); toast("Clip deleted") }, onError: errorToast }),
+  }
 }

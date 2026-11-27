@@ -16,6 +16,7 @@ import { useClipActions, useClips, useProjects } from "@/lib/api/queries"
 import { PREVIEW_FEATURES } from "@/lib/api/client"
 import type { Clip, ClipStatus } from "@/lib/types"
 import { ClipCard, ClipGrid, ClipGridSkeleton } from "./clip-card"
+import { LiveClipsSection } from "./live-clips-section"
 
 type Sort = "score" | "recent" | "duration"
 type StatusFilter = "all" | "rendered" | "pending" | "discarded"
@@ -77,6 +78,7 @@ export function ClipsGallery() {
   return (
     <PageContainer>
       <PageHeader title="Clips" description="AI-ranked moments from all your projects. Hover to preview, click to edit." />
+      <LiveClipsSection />
 
       <div className="flex flex-col gap-2 md:flex-row">
         <div className="relative flex-1">

@@ -22,7 +22,12 @@ import type {
 import { hashString } from "@/lib/mock/random"
 import { CHANNELS, PROJECT_NAMES } from "@/lib/mock/content"
 import { ApiError } from "./errors"
-import type { UploadResult } from "@/lib/types"
+import type { CreateRecordingInput, LiveAIConfigInput, LiveAIState, LiveClip, LiveClipStatus, LiveTranscriptChunk, Recording, SourceCheck, UploadResult } from "@/lib/types"
+
+function unavailable(...args: unknown[]): never {
+  void args
+  throw new ApiError("NOT_AVAILABLE", "Live recording needs the ClipForge backend (NEXT_PUBLIC_DATA_MODE=api).")
+}
 
 
 
@@ -208,6 +213,28 @@ export const mockApi = {
     }
   },
   discardUpload: async (uploadId: string): Promise<void> => void uploadId,
+
+  // Live recordings need the real backend (NEXT_PUBLIC_DATA_MODE=api).
+  validateLiveSource: async (b: { sourceType?: string; url?: string }): Promise<SourceCheck> => unavailable(b),
+  listRecordings: async (): Promise<Recording[]> => [],
+  getRecording: async (id: string): Promise<Recording> => unavailable(id),
+  createRecording: async (i: CreateRecordingInput): Promise<Recording> => unavailable(i),
+  stopRecording: async (id: string): Promise<Recording> => unavailable(id),
+  finalizeRecording: async (id: string): Promise<Recording> => unavailable(id),
+  convertRecording: async (id: string, name?: string): Promise<Project> => unavailable(id, name),
+  deleteRecording: async (id: string): Promise<void> => unavailable(id),
+  recordingEvents: async (id: string): Promise<ProjectEvent[]> => (void id, []),
+  liveAiState: async (id: string): Promise<LiveAIState> => unavailable(id),
+  updateLiveAi: async (id: string, b: LiveAIConfigInput): Promise<LiveAIState> => unavailable(id, b),
+  recordingTranscript: async (id: string): Promise<LiveTranscriptChunk[]> => (void id, []),
+  recordingClips: async (id: string, includeDiscarded = false): Promise<LiveClip[]> => (void id, void includeDiscarded, []),
+  markRecordingMoment: async (id: string, b: { durationS: number; title?: string; render?: boolean }): Promise<LiveClip> => unavailable(id, b),
+  listLiveClips: async (status?: LiveClipStatus[]): Promise<LiveClip[]> => (void status, []),
+  renderLiveClip: async (id: string): Promise<LiveClip> => unavailable(id),
+  discardLiveClip: async (id: string): Promise<LiveClip> => unavailable(id),
+  restoreLiveClip: async (id: string): Promise<LiveClip> => unavailable(id),
+  updateLiveClip: async (id: string, b: { title?: string; startMs?: number; endMs?: number; aspect?: string }): Promise<LiveClip> => unavailable(id, b),
+  deleteLiveClip: async (id: string): Promise<void> => unavailable(id),
 }
 
 export function parseYouTubeUrl(raw: string): { videoId: string; isLivePath: boolean } | null {

@@ -24,7 +24,7 @@ function useCrumbs() {
     // /clips/[id] has no page of its own; the editor crumb stands for it.
     if (parts[0] === "clips" && i === 1) return
     const href = `/${parts.slice(0, i + 1).join("/")}`
-    const label = ROUTE_LABELS[part] ?? (parts[0] === "projects" && i === 1 ? "Project" : part)
+    const label = ROUTE_LABELS[part] ?? (parts[0] === "projects" && i === 1 ? "Project" : parts[0] === "recordings" && i === 1 ? "Recording" : part)
     crumbs.push({ href, label })
   })
   return crumbs

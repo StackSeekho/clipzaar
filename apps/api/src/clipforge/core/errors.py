@@ -72,6 +72,12 @@ class JobCancelled(ClipForgeError):
     http_status = 409
 
 
+class JobSuspended(ClipForgeError):
+    """Raised by long-running handlers when the worker shuts down: requeue without failing."""
+
+    code = "JOB_SUSPENDED"
+
+
 class Forbidden(ClipForgeError):
     code = "FORBIDDEN"
     http_status = 403

@@ -1,4 +1,4 @@
-"""`clipforge` command line: serve · worker · doctor · migrate."""
+"""`clipforge` command line: serve · worker · doctor · migrate · models."""
 
 from __future__ import annotations
 
@@ -69,6 +69,19 @@ def _migrate(_args: argparse.Namespace) -> None:
     print(f"database at {settings.db_path} is up to date")
 
 
+def _models_pull(args: argparse.Namespace) -> None:
+    """Download a speech model once (the only network access live AI ever makes)."""
+    import numpy as np
+
+    from clipforge.config import get_settings
+    from clipforge.live_ai import transcriber
+
+    settings = get_settings().model_copy(update={"whisper_model": args.name or get_settings().whisper_model})
+    print(f"fetching faster-whisper {settings.whisper_model} into {settings.models_dir / 'whisper'} …")
+    transcriber.transcribe(settings, np.zeros(16000, dtype=np.float32), language="en")
+    print("ready — live AI now runs fully offline")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="clipforge")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -81,6 +94,11 @@ def main() -> None:
     p.set_defaults(fn=_worker)
     sub.add_parser("doctor", help="check local tools and the library").set_defaults(fn=_doctor)
     sub.add_parser("migrate", help="apply database migrations").set_defaults(fn=_migrate)
+    p = sub.add_parser("models", help="manage local AI models")
+    msub = p.add_subparsers(dest="models_cmd", required=True)
+    pull = msub.add_parser("pull", help="download a faster-whisper model (tiny | base | small | …)")
+    pull.add_argument("name", nargs="?")
+    pull.set_defaults(fn=_models_pull)
     args = parser.parse_args()
     args.fn(args)
 

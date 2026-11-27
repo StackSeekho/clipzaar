@@ -8,9 +8,9 @@ DRM-protected videos are reported and refused, never worked around.
 from __future__ import annotations
 
 import json
-import ssl
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import urllib.request
@@ -263,9 +263,16 @@ def _date(raw: str | None) -> str | None:
     return f"{raw[:4]}-{raw[4:6]}-{raw[6:8]}" if raw and len(raw) == 8 and raw.isdigit() else None
 
 
-def inspect(url: str, *, cmd: list[str], timeout_s: int, max_duration_s: int) -> Inspection:
+# YouTube live serves separate video-only and audio-only HLS streams (no muxed format).
+LIVE_FORMAT = "bv*[height<=1080]+ba/b[height<=1080]/b"
+
+
+def inspect(url: str, *, cmd: list[str], timeout_s: int, max_duration_s: int, live: bool = False) -> Inspection:
+    """`live=True` uses the live (muxed HLS) format selector: asking a live stream for
+    separate DASH video+audio makes YouTube look for a past recording that may not exist."""
     video_id, canonical = parse_url(url)
-    args = [*cmd, "--dump-single-json", "--skip-download", "-f", FORMAT, "-S", FORMAT_SORT, "--", canonical]
+    fmt = ["-f", LIVE_FORMAT] if live else ["-f", FORMAT, "-S", FORMAT_SORT]
+    args = [*cmd, "--dump-single-json", "--skip-download", *fmt, "--", canonical]
     try:
         result = proc.run(args, timeout_s=timeout_s)
     except ToolFailed as e:

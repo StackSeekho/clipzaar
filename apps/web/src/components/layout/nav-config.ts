@@ -1,4 +1,4 @@
-import { Clapperboard, FolderKanban, Gauge, LayoutDashboard, ListVideo, PlusCircle, Settings } from "lucide-react"
+import { Clapperboard, FolderKanban, Gauge, LayoutDashboard, ListVideo, PlusCircle, Radio, Settings } from "lucide-react"
 
 export interface NavItem {
   title: string
@@ -16,6 +16,7 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { title: "New project", href: "/new", icon: PlusCircle, match: ["/new"] },
       { title: "Projects", href: "/projects", icon: FolderKanban, match: ["/projects"] },
       { title: "Clips", href: "/clips", icon: Clapperboard, match: ["/clips"] },
+      { title: "Recordings", href: "/recordings", icon: Radio, match: ["/recordings"] },
     ],
   },
   {
@@ -43,6 +44,7 @@ export const ROUTE_LABELS: Record<string, string> = {
   queue: "Processing queue",
   usage: "Daily usage",
   settings: "Settings",
+  recordings: "Recordings",
 }
 
 export function isActive(pathname: string, item: NavItem) {

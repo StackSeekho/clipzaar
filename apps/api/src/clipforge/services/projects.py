@@ -160,6 +160,7 @@ def job_out(job: Job, project_name: str | None = None) -> JobOut:
         project_id=job.project_id,
         project_name=project_name,
         type=job.type,
+        resource_class="live" if job.type == "live_record" else "ffmpeg",
         status=job.status,  # type: ignore[arg-type]
         stage=job.stage,
         priority=job.priority,
@@ -270,5 +271,23 @@ def asset(s: Session, asset_id: str) -> MediaAsset:
 def _public_meta(meta: dict | None) -> dict | None:
     if not meta:
         return None
-    keep = ("video_id", "title", "channel", "channel_url", "upload_date", "live_status", "availability", "view_count", "chapters", "format_label", "estimated_bytes", "description")
+    keep = (
+        "video_id",
+        "title",
+        "channel",
+        "channel_url",
+        "upload_date",
+        "live_status",
+        "availability",
+        "view_count",
+        "chapters",
+        "format_label",
+        "estimated_bytes",
+        "description",
+        "recording_id",
+        "source_type",
+        "reconnects",
+        "stop_reason",
+        "recorded_at",
+    )
     return {k: meta.get(k) for k in keep}

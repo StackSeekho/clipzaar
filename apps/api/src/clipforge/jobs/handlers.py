@@ -41,6 +41,7 @@ class StageSpec:
 PIPELINES: dict[str, list[StageSpec]] = {
     "ingest_upload": [StageSpec("ingest", "Import", 0.0, 0.12), StageSpec("probe", "Extract metadata", 0.12, 0.3), StageSpec("thumbnails", "Thumbnails", 0.3, 1.0)],
     "import_youtube": [StageSpec("download", "Download", 0.0, 0.75), StageSpec("probe", "Extract metadata", 0.75, 0.82), StageSpec("thumbnails", "Thumbnails", 0.82, 1.0)],
+    "ingest_recording": [StageSpec("ingest", "Import recording", 0.0, 0.12), StageSpec("probe", "Extract metadata", 0.12, 0.3), StageSpec("thumbnails", "Thumbnails", 0.3, 1.0)],
 }
 
 
@@ -262,4 +263,86 @@ def _jpeg_size(path: Path) -> tuple[int | None, int | None]:
     return None, None
 
 
-HANDLERS: dict[str, Handler] = {"ingest_upload": ingest_upload, "import_youtube": import_youtube}
+def live_record(ctx: JobContext) -> dict[str, Any]:
+    from clipforge.core.errors import ClipForgeError, JobSuspended
+    from clipforge.db.models import Recording
+    from clipforge.live.recorder import Recorder, update_recording
+
+    rid = ctx.job.payload["recording_id"]
+    try:
+        return Recorder(ctx, rid).run()
+    except JobSuspended:
+        raise
+    except Exception as e:
+        with read_session() as s:
+            rec = s.get(Recording, rid)
+            done = rec is not None and rec.status in ("completed", "cancelled")
+        if not done:
+            code = e.code if isinstance(e, ClipForgeError) else "INTERNAL"
+            message = e.message if isinstance(e, ClipForgeError) else f"Unexpected error: {e!r}"
+            update_recording(rid, status="failed", last_error_code=code, last_error=message, recorder_pid=None)
+        raise
+
+
+def ingest_recording(ctx: JobContext) -> dict[str, Any]:
+    """A finished live recording → project source, then the shared analysis stages."""
+    from clipforge.db.models import Recording
+
+    lib = ctx.library
+    project_id = ctx.job.project_id
+    assert project_id, "ingest_recording requires a project"
+    stages = PIPELINES["ingest_recording"]
+    ctx.stage("ingest", "Importing the recording", progress=0.02)
+    _, source = _load(project_id)
+    source_path = _existing_source(ctx, source)
+    if source_path is None:
+        with read_session() as s:
+            rec = s.get(Recording, ctx.job.payload["recording_id"])
+        if rec is None or not rec.final_rel_path:
+            raise UnsupportedMedia("The recording file no longer exists.", code="SOURCE_MISSING")
+        src = lib.abs(rec.final_rel_path)
+        dst = lib.source_dir(project_id) / f"source{src.suffix.lower()}"
+        if src.exists():
+            atomic_move(src, dst)
+        if not dst.exists():
+            raise UnsupportedMedia("The recording file is missing from the library.", code="SOURCE_MISSING")
+        _register_source(project_id, dst, _sha256(dst), ctx)
+        with write_session() as s:
+            r = s.get(Recording, rec.id)
+            if r:
+                r.final_rel_path = lib.rel(dst)  # the recording now points at the project's copy
+        source_path = dst
+    ctx.progress(stages[0].hi - 0.02, "Recording imported", force=True)
+    return analyze(ctx, project_id, source_path, stages[1], stages[2])
+
+
+def live_ai(ctx: JobContext) -> dict[str, Any]:
+    """Live clip detection alongside a recording (Phase 4B). See live_ai/session.py."""
+    from clipforge.core.errors import ClipForgeError, JobCancelled, JobSuspended
+    from clipforge.live_ai.session import LiveAISession, update_state
+
+    rid = ctx.job.payload["recording_id"]
+    try:
+        return LiveAISession(ctx, rid).run()
+    except (JobSuspended, JobCancelled):
+        raise
+    except Exception as e:
+        message = e.message if isinstance(e, ClipForgeError) else f"Unexpected error: {e!r}"
+        update_state(rid, status="failed", error=message)
+        raise
+
+
+def render_clip(ctx: JobContext) -> dict[str, Any]:
+    from clipforge.live_ai.render import render_clip as run
+
+    return run(ctx)
+
+
+HANDLERS: dict[str, Handler] = {
+    "ingest_upload": ingest_upload,
+    "import_youtube": import_youtube,
+    "live_record": live_record,
+    "ingest_recording": ingest_recording,
+    "live_ai": live_ai,
+    "render_clip": render_clip,
+}

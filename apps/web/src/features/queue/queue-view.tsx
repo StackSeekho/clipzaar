@@ -36,6 +36,10 @@ const JOB_META: Record<JobType, { label: string; icon: React.ElementType }> = {
   ingest_upload: { label: "Import & analyze", icon: Upload },
   import_youtube: { label: "YouTube import", icon: MonitorPlay },
   download: { label: "Download", icon: Download },
+  live_record: { label: "Live recording", icon: Radio },
+  ingest_recording: { label: "Import recording", icon: Upload },
+  live_ai: { label: "Live clip detection", icon: Brain },
+  render_clip: { label: "Render clip", icon: Clapperboard },
 }
 
 const CLASS_META: Record<ResourceClass, { label: string; hint: string }> = {

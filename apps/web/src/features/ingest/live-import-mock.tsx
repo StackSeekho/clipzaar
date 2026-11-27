@@ -33,7 +33,7 @@ function validateLiveUrl(raw: string): string | null {
   }
 }
 
-export function LiveImport() {
+export function LiveImportMock() {
   const router = useRouter()
   const params = useSearchParams()
   const [url, setUrl] = useState(params.get("url") ?? "")

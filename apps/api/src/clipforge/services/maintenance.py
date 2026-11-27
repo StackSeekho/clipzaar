@@ -63,6 +63,11 @@ def run_maintenance(settings: Settings, lib: Library) -> dict[str, int]:
                         partial.unlink(missing_ok=True)
                 except OSError:
                     pass
+    # Free the speech model's RAM when no live session has used it for a while.
+    from clipforge.live_ai import transcriber
+
+    if transcriber.maybe_unload(settings.whisper_unload_idle_s):
+        stats["models_unloaded"] = 1
     if any(stats.values()):
         log.info("maintenance: %s", stats)
     return stats

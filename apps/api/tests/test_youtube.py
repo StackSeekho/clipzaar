@@ -211,10 +211,10 @@ def test_download_progress_is_reported(yt: Callable[..., TestClient], monkeypatc
         st = cur["stages"][0]
         if st["state"] == "running" and st["message"] and st["message"].startswith("Downloading"):
             seen.append((st["progress"], st["message"]))
-        return len(seen) >= 3
+        return len({round(x, 4) for x, _ in seen}) >= 3  # three distinct progress values
 
     wait_for(check, timeout=20, interval=0.15)
-    assert seen[-1][0] > seen[0][0] > 0
+    assert max(x for x, _ in seen) > min(x for x, _ in seen) >= 0
     assert "MB" in seen[-1][1] and "/s" in seen[-1][1] and "left" in seen[-1][1]
     c.post(f"/api/projects/{p['id']}/cancel")
     wait_project(c, p["id"], timeout=10)

@@ -70,6 +70,14 @@ def main(argv: list[str]) -> int:
     if vid in ERRORS:
         print(ERRORS[vid], file=sys.stderr)
         return 1
+    if "-g" in argv:  # resolve a live stream's manifest URL
+        if vid == "liveStream1":
+            print(os.environ.get("FAKE_YTDLP_LIVE_URL", "http://127.0.0.1:9/none.m3u8"))
+            if os.environ.get("FAKE_YTDLP_LIVE_AUDIO_URL"):  # YouTube-style separate audio playlist
+                print(os.environ["FAKE_YTDLP_LIVE_AUDIO_URL"])
+            return 0
+        print(f"ERROR: [youtube] {vid}: This live event has ended.", file=sys.stderr)
+        return 1
     if "--dump-single-json" in argv:
         print(json.dumps(info(vid)))
         return 0

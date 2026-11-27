@@ -83,7 +83,8 @@ export function ProjectDetail() {
 
 function ProjectDetailContent({ project }: { project: Project }) {
   const active = project.status === "processing" || project.status === "queued"
-  const isLive = project.sourceType === "live"
+  // The mock live-session panel; real projects from recordings behave like any other source.
+  const isLive = project.sourceType === "live" && !!project.live
   const progress = overallProgress(project)
   const stage = currentStage(project)
   const hasSourcePreview = !isLive && "thumbnails" in project
@@ -205,7 +206,14 @@ function ProjectHeader({ project }: { project: Project }) {
           </div>
           <h1 className="font-heading text-2xl font-semibold tracking-tight">{project.name}</h1>
           <p className="text-sm text-muted-foreground">
-            {project.channel ?? project.fileName} · created {formatRelative(project.createdAt)}
+            {project.sourceMeta?.recordingId ? (
+              <Link href={`/recordings/${project.sourceMeta.recordingId}`} className="hover:text-foreground hover:underline">
+                Live recording
+              </Link>
+            ) : (
+              (project.channel ?? project.fileName)
+            )}
+            {(project.sourceMeta?.recordingId || project.channel || project.fileName) && " · "}created {formatRelative(project.createdAt)}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

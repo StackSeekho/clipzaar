@@ -14,6 +14,7 @@ from clipforge.db.models import Job, JobEvent, Project
 from clipforge.db.models import Worker as WorkerRow
 from clipforge.db.session import read_session, write_session
 from clipforge.jobs import queue
+from clipforge.jobs.worker import AI_TYPES, LIVE_TYPES
 from clipforge.services.projects import job_out
 
 router = APIRouter(tags=["jobs"])
@@ -37,9 +38,19 @@ def list_jobs(
         jobs = [job_out(j, name) for j, name in rows]
         cutoff = now_ms() - max(30, settings.heartbeat_s * 3) * 1000
         online = s.execute(select(WorkerRow).where(WorkerRow.stopped_at.is_(None), WorkerRow.last_seen_at >= cutoff)).scalars().all()
-        busy = s.execute(select(Job.id).where(Job.status.in_(queue.ACTIVE))).scalars().all()
+        busy_types = s.execute(select(Job.type).where(Job.status.in_(queue.ACTIVE))).scalars().all()
     total = sum(w.concurrency for w in online)
-    return JobListOut(jobs=jobs, slots=[WorkerSlotOut(resource_class="ffmpeg", busy=min(len(busy), total), total=total)], workers_online=len(online))
+    live_total = settings.live_max_concurrent * len(online)
+    live_busy = sum(1 for t in busy_types if t in LIVE_TYPES)
+    ai_total = (settings.live_ai_max_concurrent if settings.live_ai_enabled else 0) * len(online)
+    ai_busy = sum(1 for t in busy_types if t in AI_TYPES)
+    general_busy = len(busy_types) - live_busy - ai_busy
+    slots = [
+        WorkerSlotOut(resource_class="ffmpeg", busy=min(general_busy, total), total=total),
+        WorkerSlotOut(resource_class="live", busy=min(live_busy, live_total), total=live_total),
+        WorkerSlotOut(resource_class="ml", busy=min(ai_busy, ai_total), total=ai_total),
+    ]
+    return JobListOut(jobs=jobs, slots=slots, workers_online=len(online))
 
 
 def _get(s, job_id: str) -> Job:  # type: ignore[no-untyped-def]
@@ -63,7 +74,13 @@ def cancel_job(job_id: str) -> JobOut:
         job = _get(s, job_id)
         if job.status in queue.TERMINAL:
             raise InvalidState(f"The job is already {job.status}.")
-        queue.request_cancel(s, job)
+        if job.type == "live_record":
+            # Cancelling a recording job = stop gracefully and keep what was captured.
+            from clipforge.services import recordings as rec_svc
+
+            rec_svc.stop(s, rec_svc.get_recording(s, job.payload["recording_id"]))
+        else:
+            queue.request_cancel(s, job)
     return get_job(job_id)
 
 

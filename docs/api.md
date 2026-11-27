@@ -1,4 +1,4 @@
-# ClipForge API Reference (Phases 2–3)
+# ClipForge API Reference (Phases 2–4A)
 
 Base URL: `http://localhost:8000` (bound to `127.0.0.1`). Interactive docs: **`/api/docs`** (Swagger UI) and **`/api/openapi.json`**.
 
@@ -211,6 +211,164 @@ Inspection and import failures use the standard error envelope. `details.ytdlp` 
 | `NETWORK_STALLED` | — (job) | yes | A download made no progress for 120 s and was restarted |
 | `DOWNLOAD_FAILED` | 502 | yes | Any other yt-dlp failure |
 | `DISK_FULL` · `DISK_LOW` | 507 | no | Not enough space for the download |
+
+---
+
+## Live recordings
+
+A recording captures a live stream to disk. FFmpeg stream-copies it (no re-encoding) into 10-second MPEG-TS segments, which are joined into one MP4 when the recording stops. Recordings run on **dedicated worker slots** (`CLIPFORGE_LIVE_MAX_CONCURRENT`, default 2), so they never block processing jobs.
+
+| `sourceType` | Input | Notes |
+|---|---|---|
+| `youtube` | A YouTube watch/live URL that is **live now** | Resolved with yt-dlp to its HLS playlists (separate video and audio) on every (re)connect. Same access policy as YouTube import: private, members-only, age-restricted and DRM streams are refused. |
+| `hls` | `http(s)://…m3u8` (or another HTTP stream FFmpeg reads) | Private, loopback and LAN addresses are blocked unless `CLIPFORGE_LIVE_ALLOW_PRIVATE_NETWORK=true` |
+| `rtmp` | `rtmp://` or `rtmps://` pull from a server you control | Stream keys in the URL are masked (`••••`) in responses |
+| `rtmp_listen` | No URL: ClipForge listens on `rtmp://127.0.0.1:<port>/live/<key>` | For OBS on this Mac. Loopback only, with a random stream key per recording. |
+
+If `sourceType` is omitted, it's detected from the URL (YouTube host → `youtube`, `rtmp(s)://` → `rtmp`, anything else → `hls`).
+
+**Recording statuses:** `queued → connecting` (or `waiting` for `rtmp_listen`) `→ recording ⇄ reconnecting → stopping → finalizing → completed`, or `failed` / `cancelled`.
+
+**`stopReason`:** `user` · `source_ended` (the HLS playlist ended, or the YouTube event ended) · `max_duration` · `disk_low` · `connection_lost` (no data for `CLIPFORGE_LIVE_RECONNECT_WINDOW_S`, default 300 s). Everything captured is kept in every case.
+
+### `POST /api/recordings/validate`
+`{ "url": "https://…/index.m3u8", "sourceType": "hls" }` → `{ ok, sourceType, sourceLabel, url, title, channel, isLive, video: { codec, width, height, fps }, audio: { codec, channels, sampleRate }, warnings }`. Probes the source with ffprobe (or yt-dlp for YouTube). **Nothing is recorded.**
+
+| Error code | Meaning |
+|---|---|
+| `INVALID_URL` · `INVALID_SOURCE_TYPE` | Malformed URL or unknown type |
+| `PRIVATE_NETWORK_BLOCKED` | The host resolves to a private, loopback or LAN address |
+| `SOURCE_UNREACHABLE` | DNS failure, timeout, or connection refused (retryable) |
+| `SOURCE_NOT_FOUND` · `SOURCE_FORBIDDEN` | 404, or 401/403 |
+| `NOT_A_STREAM` · `NO_VIDEO_STREAM` | Not media, or no video track |
+| `NOT_LIVE` · `SOURCE_UPCOMING` | YouTube: a regular video, an ended stream, or not started yet |
+| `VIDEO_PRIVATE` · `VIDEO_RESTRICTED` · `AGE_RESTRICTED` · … | Same as [YouTube errors](#youtube-errors) |
+| `NO_FREE_PORT` | All local RTMP ingest ports (`CLIPFORGE_LIVE_RTMP_PORTS`) are busy |
+
+### `POST /api/recordings` → 201
+```json
+{ "url": "https://example.com/live/index.m3u8", "title": "Friday stream", "maxDurationS": 7200, "autoConvert": true, "keepSegments": false, "settings": { "aspect": "9:16" } }
+```
+For OBS, send `{ "sourceType": "rtmp_listen", "title": "…" }`. The response's `ingest` object has `{ server, streamKey, url }` to paste into OBS.
+
+The source is validated first (with the same errors as above), then a `live_record` job is queued at priority 100. `maxDurationS` is 10 s–6 h. `autoConvert` creates a project when the recording completes. `keepSegments` keeps the raw segments after joining.
+
+### `GET /api/recordings` · `GET /api/recordings/{id}`
+
+```json
+{
+  "id": "rec_01m8dyvgk476002cgp7tj5wewr", "title": "Test pattern stream (owned)",
+  "sourceType": "rtmp_listen", "sourceLabel": "Local RTMP ingest (OBS)", "sourceUrl": null,
+  "status": "recording", "stopRequested": false, "stopReason": null,
+  "durationMs": 33145, "elapsedMs": 49012, "sizeBytes": 11152144, "bitrateKbps": 2756,
+  "segmentCount": 4, "reconnects": 1, "maxDurationS": 7200,
+  "autoConvert": true, "keepSegments": false,
+  "ingest": { "server": "rtmp://127.0.0.1:1935/live", "streamKey": "…", "url": "rtmp://127.0.0.1:1935/live/…" },
+  "warnings": [], "error": null,
+  "jobId": "job_…", "jobStatus": "processing", "jobMessage": "Recording · 0:00:33 · 10.6 MB · 2756 kb/s",
+  "projectId": null, "projectStatus": null, "fileUrl": null,
+  "startedAt": 1795764891000, "stoppedAt": null, "lastDataAt": 1795764990000, "createdAt": 1795764890000, "updatedAt": 1795764990000
+}
+```
+
+`durationMs` is media time actually captured. `elapsedMs` is wall-clock time since the start, so the difference is time spent disconnected. `sizeBytes` and `bitrateKbps` update about once a second while recording. When the recording is `completed`, `media` holds the ffprobe metadata of the final MP4 and `fileUrl` serves it. `warnings` can include `RECONNECTED`, `CONNECTION_LOST`, `MAX_DURATION`, `DISK_LOW` and `REENCODED`.
+
+### `POST /api/recordings/{id}/stop`
+Graceful stop. FFmpeg gets SIGINT, closes the open segment, and the recording is finalized. A recording that hasn't started yet is `cancelled` instead. Cancelling the `live_record` job through `/api/jobs/{id}/cancel` does the same thing.
+
+### `POST /api/recordings/{id}/convert` → 201 project
+`{ "name"?: "…", "settings"?: {…} }`. Creates a project (`sourceType: "live"`, `sourceMeta.recordingId`) and an `ingest_recording` job, which runs the same probe and thumbnail stages as uploads. Returns `409 ALREADY_CONVERTED` or `RECORDING_NOT_COMPLETE` when it doesn't apply.
+
+### `POST /api/recordings/{id}/finalize`
+For a `failed` recording that has segments: tries joining them again.
+
+### `DELETE /api/recordings/{id}` → 204
+Removes a finished recording and its files. Returns `409 RECORDING_ACTIVE` while it's recording. A converted project keeps its own copy of the video.
+
+### `GET /api/recordings/{id}/events` · `GET /api/recordings/{id}/file`
+The activity log (connects, reconnects, resumes, saves), and the finished MP4 (supports HTTP Range).
+
+## Live AI (Phase 4B)
+
+Live clip detection runs as a separate `live_ai` job next to the recording. It uses local
+models only. See [phase-4b-live-ai.md](phase-4b-live-ai.md) for how it works.
+
+### Starting a recording with live AI
+`POST /api/recordings` accepts two more fields:
+```json
+{
+  "url": "…", "retainMode": "buffer",
+  "ai": { "enabled": true, "minClipS": 15, "maxClipS": 60, "detectionIntervalS": 60, "maxCandidates": 10, "autoRender": false, "bufferS": 1800, "aspect": "9:16" }
+}
+```
+- Omitted `ai` fields use the server defaults.
+- `retainMode: "buffer"` keeps only the last `bufferS` on disk while recording (the final MP4 is that window).
+- Errors:
+  - `400 INVALID_AI_CONFIG`: out of bounds. Bounds: min 5–120 s, max 10–180 s, min < max; interval 15–900 s; candidates 1–50; buffer 5 min–6 h and ≥ 4 × max.
+  - `409 LIVE_AI_DISABLED`: `CLIPFORGE_LIVE_AI_ENABLED=false`.
+
+Recordings now include `retainMode` and `aiEnabled`.
+
+### `GET /api/recordings/{id}/ai`
+```json
+{
+  "recordingId": "rec_…", "available": true, "enabled": true, "status": "listening",
+  "config": { "minClipS": 8, "maxClipS": 25, "detectionIntervalS": 60, "maxCandidates": 10, "autoRender": true, "bufferS": 1800, "aspect": "9:16" },
+  "retainMode": "buffer", "transcribedUntilMs": 98000, "analyzedUntilMs": 98000, "liveEdgeMs": 106000,
+  "lagMs": 8000, "skippedMs": 0, "chunks": 4, "words": 283, "language": "en", "rtf": 0.04,
+  "model": "faster-whisper tiny", "scorer": "heuristic-v1", "lastAnalysisAt": 1795771600000,
+  "bufferStartMs": 0, "bufferBytes": 17305024, "pinnedBytes": 0, "candidates": 3,
+  "error": null, "jobId": "job_…", "jobStatus": "processing"
+}
+```
+- **`status`:** `off` · `starting` · `listening` · `transcribing` · `analyzing` · `catching_up` (skipped ahead after lagging more than `CLIPFORGE_LIVE_AI_MAX_LAG_S`) · `done` · `disabled` · `failed`.
+- **`rtf`:** transcription time divided by audio time. Below 1 means faster than real time.
+- **Buffer:** `bufferStartMs`/`bufferBytes` describe the rolling window on disk. `pinnedBytes` is older video held for pending clips.
+- **`candidates`:** counts AI suggestions against `maxCandidates`.
+
+### `PATCH /api/recordings/{id}/ai`
+`{ "enabled": false }` turns detection off; the job is cancelled and the recording continues. `{ "enabled": true, "maxCandidates": 4 }` turns it back on or changes options while recording. Enabling after the recording ended returns `409 NOT_RECORDING`.
+
+### `GET /api/recordings/{id}/transcript?afterMs=0&limit=60`
+`{ recordingId, transcribedUntilMs, chunks: [{ idx, startMs, endMs, text }] }`, oldest first. Times are on the recording timeline.
+
+### `GET /api/recordings/{id}/clips?includeDiscarded=false` · `POST /api/recordings/{id}/clips` → 201
+- **GET** lists this recording's moments.
+- **POST** `{ "durationS": 30, "title"?: "…", "render"?: true }` marks the last N seconds that are completely on disk (about 10 s behind live). The range shrinks to stay inside one continuous piece of video. Errors: `409 NOTHING_TO_CLIP` and `RANGE_UNAVAILABLE`.
+
+### Clip object
+```json
+{
+  "id": "clp_…", "recordingId": "rec_…", "recordingTitle": "Friday stream", "origin": "live_ai",
+  "status": "rendered", "startMs": 31260, "endMs": 47440, "durationMs": 16180,
+  "title": "What would you do in that situation?", "hook": "What would you do in that situation?",
+  "reason": "Strong opening and complete thought.", "score": 92.0,
+  "breakdown": { "features": { "hook": 1.0, "energy": 0.5, "pace": 1.0, "completeness": 1.0, "density": 0.98, "durationFit": 0.93, "deadAir": 1.0 }, "weights": { "hook": 0.24, "…": 0.1 }, "scorer": "heuristic-v1" },
+  "transcript": "What would you do in that situation? I learned to always check …", "aspect": "9:16",
+  "available": true, "fileUrl": "/api/clips/clp_…/file", "thumbnailUrl": "/api/clips/clp_…/thumbnail?v=…",
+  "captionsUrl": "/api/clips/clp_…/captions", "sizeBytes": 1650000, "renderJobId": "job_…", "renderProgress": null,
+  "error": null, "detectedAtMs": 60000, "createdAt": 1795771610000, "updatedAt": 1795771630000, "renderedAt": 1795771630000
+}
+```
+- **`origin`:** `live_ai` (detected) or `live_mark` (marked by the user; never counts toward or gets replaced by the AI cap).
+- **`status`:** `candidate` · `rendering` · `rendered` · `discarded` · `expired` (its video left the buffer or was deleted; it can't render) · `failed`.
+- **`available`:** whether its media is still on disk.
+
+### `GET /api/clips?recordingId=&status=rendered&status=candidate&limit=200` · `GET /api/clips/{id}`
+
+### `PATCH /api/clips/{id}`
+`{ "title"?, "startMs"?, "endMs"?, "aspect"? }`.
+- Trimming must stay within available media, otherwise `400 RANGE_UNAVAILABLE`. A clip must be 3–180 s.
+- A rendered clip that is trimmed returns to `candidate`.
+
+### `POST /api/clips/{id}/render` → 202 · `/discard` · `/restore` · `DELETE /api/clips/{id}` → 204
+- **Render** queues a `render_clip` job: H.264/AAC MP4 cropped to the aspect, soft captions, thumbnail. Errors: `409 CLIP_NOT_RENDERABLE` for expired or discarded clips.
+- **Discard** releases the clip's rolling-buffer segments.
+- **Restore** returns the clip to `candidate`/`rendered`, or `expired` if its video is gone.
+- **Delete** removes the clip's files.
+
+### `GET /api/clips/{id}/file` · `/thumbnail` · `/captions?format=srt|vtt`
+The rendered MP4 (supports Range), the JPEG thumbnail, and captions as SRT or WebVTT (use WebVTT for `<track>`).
 
 ---
 

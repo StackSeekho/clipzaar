@@ -31,6 +31,42 @@ def health(settings: Annotated[Settings, Depends(deps.settings)], lib: Annotated
     return HealthOut(status=worst, checks=checks, version=__version__)
 
 
+def ai_checks(settings: Settings) -> list[HealthCheckOut]:
+    """Live AI (Phase 4B): local speech model + optional local LLM. Never downloads anything."""
+    from clipforge.live_ai import llm, transcriber
+
+    if not settings.live_ai_enabled:
+        return [HealthCheckOut(name="Live AI", status="ok", detail="Turned off (CLIPFORGE_LIVE_AI_ENABLED=false); recording still works.")]
+    out = []
+    loaded = transcriber.loaded_model()
+    if loaded:
+        out.append(HealthCheckOut(name="Speech model", status="ok", detail=f"faster-whisper {settings.whisper_model} loaded ({settings.whisper_device}, {settings.whisper_compute_type})"))
+    elif transcriber.model_cached(settings):
+        out.append(HealthCheckOut(name="Speech model", status="ok", detail=f"faster-whisper {settings.whisper_model} downloaded · loads on first use"))
+    else:
+        out.append(
+            HealthCheckOut(
+                name="Speech model",
+                status="warn",
+                detail=f"faster-whisper {settings.whisper_model} isn't downloaded yet; the first live AI session downloads it once (~{ {'tiny': 75, 'base': 145, 'small': 480}.get(settings.whisper_model, 1500) } MB).",
+                hint=f"Pre-fetch: uv run clipforge models pull {settings.whisper_model}",
+            )
+        )
+    if llm.available(settings):
+        out.append(HealthCheckOut(name="Local LLM", status="ok", detail=f"Ollama {settings.ollama_model} — re-ranks live clip candidates"))
+    else:
+        out.append(
+            HealthCheckOut(
+                name="Local LLM",
+                status="ok",
+                detail="Optional: not running, so clips are ranked by transcript/audio heuristics only.",
+                hint=f"brew install ollama && ollama pull {settings.ollama_model}",
+            )
+        )
+    out.append(HealthCheckOut(name="Caption burn-in", status="ok", detail="Captions are embedded as soft subtitles + SRT (burn-in arrives with the Phase 5 renderer)."))
+    return out
+
+
 def doctor_checks(settings: Settings, lib: Library) -> list[HealthCheckOut]:
     checks: list[HealthCheckOut] = []
     for name, binary in (("FFmpeg", settings.ffmpeg_bin), ("ffprobe", settings.ffprobe_bin)):
@@ -72,7 +108,7 @@ def doctor_checks(settings: Settings, lib: Library) -> list[HealthCheckOut]:
         checks.append(HealthCheckOut(name="Library", status="ok", detail=str(lib.root)))
     else:
         checks.append(HealthCheckOut(name="Library", status="error", detail=f"{lib.root} is not available", hint="Mount the drive that holds your ClipForge library"))
-    checks.append(HealthCheckOut(name="AI models", status="warn", detail="Transcription and the local LLM arrive in Phase 3–4."))
+    checks.extend(ai_checks(settings))
     return checks
 
 

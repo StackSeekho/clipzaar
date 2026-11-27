@@ -196,7 +196,7 @@ export interface Clip {
 
 export type JobStatus = "queued" | "preparing" | "processing" | "completed" | "failed" | "cancelled"
 export type ResourceClass = "io" | "ffmpeg" | "ml" | "cv" | "live" | "system"
-export type JobType = StageKey | "export" | "live_capture" | "gc" | "ingest_upload" | "import_youtube"
+export type JobType = StageKey | "export" | "live_capture" | "gc" | "ingest_upload" | "import_youtube" | "live_record" | "ingest_recording" | "live_ai" | "render_clip"
 
 export interface Job {
   id: string
@@ -345,6 +345,9 @@ export interface YouTubeInspectResult {
 }
 
 export interface SourceMeta {
+  recordingId?: string
+  reconnects?: number
+  recordedAt?: number | null
   videoId?: string
   title?: string
   channel?: string | null
@@ -365,4 +368,157 @@ export interface DashboardSummary {
   processingNow: number
   minutesToday: number
   minutesLimit: number
+}
+
+// -- Live recordings (Phase 4A) ----------------------------------------------------
+
+export type RecordingSourceType = "youtube" | "hls" | "rtmp" | "rtmp_listen"
+export type RecordingStatus = "queued" | "connecting" | "waiting" | "recording" | "reconnecting" | "stopping" | "finalizing" | "completed" | "failed" | "cancelled"
+
+export interface SourceCheck {
+  ok: boolean
+  sourceType: RecordingSourceType
+  sourceLabel: string
+  url: string
+  title: string | null
+  channel: string | null
+  isLive: boolean | null
+  video: { codec?: string; width?: number; height?: number; fps?: number } | null
+  audio: { codec?: string; channels?: number; sampleRate?: number } | null
+  warnings: string[]
+}
+
+export interface Recording {
+  id: string
+  title: string
+  sourceType: RecordingSourceType
+  sourceLabel: string
+  sourceUrl: string | null
+  status: RecordingStatus
+  stopRequested: boolean
+  stopReason: "user" | "source_ended" | "max_duration" | "disk_low" | "connection_lost" | null
+  durationMs: number
+  elapsedMs: number | null
+  sizeBytes: number
+  bitrateKbps: number | null
+  segmentCount: number
+  reconnects: number
+  maxDurationS: number
+  autoConvert: boolean
+  keepSegments: boolean
+  retainMode: RetainMode
+  aiEnabled: boolean
+  ingest: { server: string; streamKey: string; url: string } | null
+  sourceInfo: SourceCheck | null
+  media: MediaInfo | null
+  warnings: string[]
+  error: { code: string; message: string } | null
+  jobId: string | null
+  jobStatus: JobStatus | null
+  jobMessage: string | null
+  projectId: string | null
+  projectStatus: ProjectStatus | null
+  fileUrl: string | null
+  startedAt: number | null
+  stoppedAt: number | null
+  lastDataAt: number | null
+  createdAt: number
+  updatedAt: number
+}
+
+export interface CreateRecordingInput {
+  sourceType?: RecordingSourceType
+  url?: string
+  title?: string
+  maxDurationS?: number
+  autoConvert: boolean
+  keepSegments?: boolean
+  settings: ClipSettings
+  retainMode?: RetainMode
+  ai?: LiveAIConfigInput | null
+}
+
+// -- Live AI clip detection (Phase 4B) ---------------------------------------------------
+
+export type RetainMode = "full" | "buffer"
+
+export interface LiveAIConfig {
+  minClipS: number
+  maxClipS: number
+  detectionIntervalS: number
+  maxCandidates: number
+  autoRender: boolean
+  bufferS: number
+  aspect: AspectPreset
+}
+
+export type LiveAIConfigInput = Partial<LiveAIConfig> & { enabled?: boolean }
+
+export type LiveAIStatus = "off" | "starting" | "listening" | "transcribing" | "analyzing" | "catching_up" | "done" | "disabled" | "failed"
+
+export interface LiveAIState {
+  recordingId: string
+  available: boolean
+  enabled: boolean
+  status: LiveAIStatus
+  config: LiveAIConfig
+  retainMode: RetainMode
+  transcribedUntilMs: number
+  analyzedUntilMs: number
+  liveEdgeMs: number
+  lagMs: number
+  skippedMs: number
+  chunks: number
+  words: number
+  language: string | null
+  rtf: number | null
+  model: string | null
+  scorer: string | null
+  lastAnalysisAt: number | null
+  bufferStartMs: number
+  bufferBytes: number
+  pinnedBytes: number
+  candidates: number
+  error: string | null
+  jobId: string | null
+  jobStatus: JobStatus | null
+}
+
+export interface LiveTranscriptChunk {
+  idx: number
+  startMs: number
+  endMs: number
+  text: string
+}
+
+export type LiveClipStatus = "candidate" | "rendering" | "rendered" | "discarded" | "expired" | "failed"
+
+export interface LiveClip {
+  id: string
+  recordingId: string | null
+  recordingTitle: string | null
+  origin: "live_ai" | "live_mark"
+  status: LiveClipStatus
+  startMs: number
+  endMs: number
+  durationMs: number
+  title: string
+  hook: string | null
+  reason: string | null
+  score: number
+  breakdown: { features?: Record<string, number>; weights?: Record<string, number>; scorer?: string }
+  transcript: string | null
+  aspect: AspectPreset
+  available: boolean
+  fileUrl: string | null
+  thumbnailUrl: string | null
+  captionsUrl: string | null
+  sizeBytes: number | null
+  renderJobId: string | null
+  renderProgress: number | null
+  error: string | null
+  detectedAtMs: number | null
+  createdAt: number
+  updatedAt: number
+  renderedAt: number | null
 }

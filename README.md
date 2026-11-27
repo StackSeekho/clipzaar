@@ -17,6 +17,6 @@ cp apps/api/.env.example apps/api/.env
 pnpm --dir apps/web install && pnpm --dir apps/web dev   # UI on :3000
 ```
 
-Open http://localhost:3000 → **New project** → upload videos or paste a YouTube link.
+Open http://localhost:3000 → **New project** → upload videos, paste a YouTube link, or record a live stream.
 
-Status: Phase 1 (UI), Phase 2 (upload and processing infrastructure) and Phase 3 (YouTube import) are done. See [docs/README.md](docs/README.md).
+Status: Phase 1 (UI), Phase 2 (upload and processing), Phase 3 (YouTube import), Phase 4A (live stream recording) and Phase 4B (live AI clip detection) are done. See [docs/README.md](docs/README.md).

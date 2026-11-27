@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from clipforge.config import Settings
-from clipforge.core.errors import ClipForgeError, JobCancelled
+from clipforge.core.errors import ClipForgeError, JobCancelled, JobSuspended
 from clipforge.core.util import now_ms
 from clipforge.db.models import Job
 from clipforge.db.models import Worker as WorkerRow
@@ -36,6 +36,9 @@ class JobContext:
     settings: Settings
     library: Library
     _cancel: threading.Event = field(default_factory=threading.Event)
+    #: Set when the worker is shutting down; long-running handlers (recordings) should
+    #: wind down and raise JobSuspended so the job resumes on the next start.
+    shutdown: threading.Event = field(default_factory=threading.Event)
     _last_report: float = 0.0
 
     @property
@@ -73,6 +76,11 @@ class JobContext:
 
 Handler = Callable[[JobContext], dict | None]
 
+#: Job types that run on the dedicated live-recording slots.
+LIVE_TYPES: tuple[str, ...] = ("live_record",)
+#: Live AI (transcription) gets its own slots so it never blocks recording or general jobs.
+AI_TYPES: tuple[str, ...] = ("live_ai",)
+
 
 class Worker:
     def __init__(self, settings: Settings, library: Library, handlers: dict[str, Handler], *, concurrency: int | None = None, maintenance: Callable[[], None] | None = None):
@@ -93,7 +101,11 @@ class Worker:
         with write_session() as s:
             s.merge(WorkerRow(id=self.id, pid=os.getpid(), concurrency=self.concurrency, started_at=ts, last_seen_at=ts, stopped_at=None))
         queue.reap_expired()
-        self._threads = [threading.Thread(target=self._slot, name=f"cf-slot-{i}", daemon=True) for i in range(self.concurrency)]
+        live = self.settings.live_max_concurrent
+        ai = self.settings.live_ai_max_concurrent if self.settings.live_ai_enabled else 0
+        self._threads = [threading.Thread(target=self._slot, kwargs={"exclude": LIVE_TYPES + AI_TYPES}, name=f"cf-slot-{i}", daemon=True) for i in range(self.concurrency)]
+        self._threads += [threading.Thread(target=self._slot, kwargs={"only": LIVE_TYPES}, name=f"cf-live-{i}", daemon=True) for i in range(live)]
+        self._threads += [threading.Thread(target=self._slot, kwargs={"only": AI_TYPES}, name=f"cf-ai-{i}", daemon=True) for i in range(ai)]
         self._threads.append(threading.Thread(target=self._supervise, name="cf-supervisor", daemon=True))
         for t in self._threads:
             t.start()
@@ -102,6 +114,9 @@ class Worker:
     def stop(self, timeout: float = 20.0) -> None:
         """Stop claiming; give running jobs `timeout` seconds, then leave them for the reaper."""
         self._stop.set()
+        with self._lock:
+            for ctx in self._running.values():
+                ctx.shutdown.set()
         deadline = time.monotonic() + timeout
         for t in self._threads:
             t.join(timeout=max(0.1, deadline - time.monotonic()))
@@ -120,11 +135,11 @@ class Worker:
             return len(self._running)
 
     # -- threads ------------------------------------------------------------------------
-    def _slot(self) -> None:
+    def _slot(self, only: tuple[str, ...] | None = None, exclude: tuple[str, ...] | None = None) -> None:
         idle = self.settings.poll_interval_s
         while not self._stop.is_set():
             try:
-                job = queue.claim(self.id, self.settings.lease_s)
+                job = queue.claim(self.id, self.settings.lease_s, only_types=only, exclude_types=exclude)
             except Exception:  # noqa: BLE001 - DB busy etc.; keep the slot alive
                 log.exception("claim failed")
                 job = None
@@ -146,6 +161,9 @@ class Worker:
             result = handler(ctx)
             ctx.check_cancelled()
             queue.complete(job.id, self.id, result=result or {}, message="Completed")
+        except JobSuspended as suspended:
+            message = suspended.message
+            self._safe(lambda: queue.suspend(job.id, self.id, message))
         except JobCancelled:
             self._safe(lambda: queue.mark_cancelled(job.id, self.id))
         except queue.LeaseLost:

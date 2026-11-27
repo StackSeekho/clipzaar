@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from clipforge import __version__
-from clipforge.api.routes import jobs, media, projects, sources, system, uploads
+from clipforge.api.routes import clips, jobs, media, projects, recordings, sources, system, uploads
 from clipforge.api.security import LocalOnlyMiddleware
 from clipforge.config import Settings, get_settings
 from clipforge.core.errors import ClipForgeError
@@ -99,6 +99,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         max_age=600,
     )
 
-    for module in (system, uploads, sources, projects, jobs, media):
+    for module in (system, uploads, sources, recordings, clips, projects, jobs, media):
         app.include_router(module.router, prefix="/api")
     return app
