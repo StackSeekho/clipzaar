@@ -1,7 +1,7 @@
 "use client"
 
 import { useRef, useState } from "react"
-import { AudioLines, Film, Gauge, HardDrive, RotateCw, Sun, Timer } from "lucide-react"
+import { AudioLines, Film, Gauge, HardDrive, Loader2, RotateCw, Sun, Timer } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { EmptyState } from "@/components/common/states"
@@ -15,6 +15,25 @@ export function SourcePreview({ project }: { project: Project }) {
   const [active, setActive] = useState<string | null>(null)
   const thumbs = project.thumbnails ?? []
   const vertical = (project.height ?? 0) > (project.width ?? 0)
+
+  if (!project.sourceVideoUrl && project.posterUrl && project.status !== "failed") {
+    const msg = project.job?.message
+    return (
+      <Card className="gap-0 overflow-hidden p-0">
+        <div className="relative aspect-video bg-black">
+          {/* eslint-disable-next-line @next/next/no-img-element -- local API media */}
+          <img src={project.posterUrl} alt="" className="size-full object-cover opacity-50" />
+          <div className="absolute inset-0 grid place-items-center p-6 text-center">
+            <div className="space-y-2">
+              <Loader2 className="mx-auto size-6 animate-spin text-white" />
+              <p className="text-sm font-medium text-white">{project.sourceType === "youtube" ? "Downloading from YouTube…" : "Preparing preview…"}</p>
+              {msg && <p className="text-xs text-white/80">{msg}</p>}
+            </div>
+          </div>
+        </div>
+      </Card>
+    )
+  }
 
   if (!project.sourceVideoUrl) {
     return (

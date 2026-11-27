@@ -16,6 +16,7 @@ from clipforge.core.util import now_ms
 from clipforge.db.models import MediaAsset, Project, Upload
 from clipforge.db.models import Worker as WorkerRow
 from clipforge.db.session import read_session
+from clipforge.media import youtube
 from clipforge.media.ffmpeg import tool_version
 from clipforge.storage.library import Library
 
@@ -39,6 +40,14 @@ def doctor_checks(settings: Settings, lib: Library) -> list[HealthCheckOut]:
             if v
             else HealthCheckOut(name=name, status="error", detail=f"{binary} not found on PATH", hint="brew install ffmpeg")
         )
+    yv = youtube.ytdlp_version(settings.ytdlp_cmd)
+    checks.append(HealthCheckOut(name="yt-dlp", status="ok", detail=yv) if yv else HealthCheckOut(name="yt-dlp", status="error", detail="yt-dlp is not installed", hint="uv sync"))
+    runtime = youtube.detect_js_runtime(settings.ytdlp_js_runtime)
+    checks.append(
+        HealthCheckOut(name="JS runtime", status="ok", detail=f"{runtime.split(':')[0]} (for YouTube player challenges)")
+        if runtime
+        else HealthCheckOut(name="JS runtime", status="warn", detail="No deno found — some YouTube videos may fail or offer fewer formats.", hint="brew install deno")
+    )
     try:
         with read_session() as s:
             s.execute(text("SELECT 1"))
@@ -78,7 +87,12 @@ def storage(settings: Annotated[Settings, Depends(deps.settings)], lib: Annotate
         {"key": "sources", "label": "Source videos", "bytes": by_kind.get("source", 0)},
         {"key": "artifacts", "label": "Thumbnails", "bytes": by_kind.get("poster", 0) + by_kind.get("thumbnail", 0)},
         {"key": "uploads", "label": "Pending uploads", "bytes": lib.dir_size(lib.uploads)},
-        {"key": "tmp", "label": "Temporary files", "bytes": lib.dir_size(lib.tmp)},
+        {
+            "key": "tmp",
+            "label": "Temporary files & partial downloads",
+            "bytes": lib.dir_size(lib.tmp) + sum(lib.dir_size(d / "download") for d in lib.projects.iterdir() if d.is_dir()) if lib.projects.exists() else 0,
+        },
+        {"key": "cache", "label": "Source thumbnails cache", "bytes": lib.dir_size(lib.root / "cache")},
         {"key": "database", "label": "Database", "bytes": lib.dir_size(settings.db_path.parent)},
     ]
     return {

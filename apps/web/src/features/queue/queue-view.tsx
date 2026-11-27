@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useState } from "react"
-import { Ban, Brain, Clapperboard, Crop, Download, FileSearch, Film, ListVideo, Mic, MoreHorizontal, Radio, RotateCcw, ScanSearch, Trash2, Upload } from "lucide-react"
+import { MonitorPlay, Ban, Brain, Clapperboard, Crop, Download, FileSearch, Film, ListVideo, Mic, MoreHorizontal, Radio, RotateCcw, ScanSearch, Trash2, Upload } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -34,6 +34,8 @@ const JOB_META: Record<JobType, { label: string; icon: React.ElementType }> = {
   gc: { label: "Storage cleanup", icon: Trash2 },
   thumbnails: { label: "Thumbnails", icon: Film },
   ingest_upload: { label: "Import & analyze", icon: Upload },
+  import_youtube: { label: "YouTube import", icon: MonitorPlay },
+  download: { label: "Download", icon: Download },
 }
 
 const CLASS_META: Record<ResourceClass, { label: string; hint: string }> = {

@@ -54,10 +54,48 @@ class UploadBatchOut(Model):
     rejected: int
 
 
+class YouTubeSourceIn(Model):
+    type: Literal["youtube"]
+    url: str = Field(..., min_length=1, max_length=2048)
+
+
 class CreateProjectIn(Model):
-    upload_id: str
+    """Exactly one of `upload_id` (an accepted upload) or `source` (a YouTube URL)."""
+
+    upload_id: str | None = None
+    source: YouTubeSourceIn | None = None
     name: str | None = Field(None, max_length=200)
     settings: ClipSettingsIn = ClipSettingsIn()
+
+
+class InspectYouTubeIn(Model):
+    url: str = Field(..., min_length=1, max_length=2048)
+
+
+class YouTubeInspectOut(Model):
+    video_id: str
+    url: str
+    title: str
+    channel: str | None
+    channel_url: str | None
+    duration_ms: int | None
+    upload_date: str | None
+    live_status: str
+    availability: str | None
+    age_limit: int
+    view_count: int | None
+    chapters: int
+    description: str | None
+    thumbnail_url: str | None  # served locally by the API
+    format_label: str | None
+    width: int | None
+    height: int | None
+    fps: float | None
+    estimated_bytes: int | None
+    eligible: bool
+    ineligible: ErrorInfo | None = None
+    warnings: list[str] = []
+    duplicate_of: dict[str, str] | None = None
 
 
 class StageOut(Model):
@@ -105,6 +143,8 @@ class ProjectOut(Model):
     name: str
     source_type: str
     source_url: str | None = None
+    external_id: str | None = None
+    source_meta: dict[str, Any] | None = None
     file_name: str | None = None
     channel: str | None = None
     status: Literal["queued", "processing", "ready", "failed", "cancelled"]

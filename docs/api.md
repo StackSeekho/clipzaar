@@ -1,4 +1,4 @@
-# ClipForge API Reference (Phase 2)
+# ClipForge API Reference (Phases 2–3)
 
 Base URL: `http://localhost:8000` (bound to `127.0.0.1`). Interactive docs: **`/api/docs`** (Swagger UI) and **`/api/openapi.json`**.
 
@@ -42,6 +42,7 @@ Every error response, whatever the status code, has this body:
 | 422 | `INVALID_INPUT` (body validation; `details.fields` lists the fields) |
 | 500 | `INTERNAL` (`retryable: true`) |
 | 503 | `TOOL_MISSING`, `LIBRARY_UNAVAILABLE` |
+| 422 / 429 / 502 / 504 (YouTube) | see [YouTube errors](#youtube-errors) |
 | 507 | `DISK_LOW` |
 
 ### Statuses
@@ -51,7 +52,7 @@ Every error response, whatever the status code, has this body:
 | Status | Meaning |
 |---|---|
 | `queued` | Waiting for a worker slot. Also the status while waiting to **retry** after a transient error (`runAfter` says when). |
-| `preparing` | Claimed by a worker: importing the file and extracting metadata (`stage` = `ingest` or `probe`). |
+| `preparing` | Claimed by a worker: importing/downloading the source and extracting metadata (`stage` = `ingest` or `download`, then `probe`). |
 | `processing` | Generating outputs; in Phase 2 that's thumbnails (`stage` = `thumbnails`). |
 | `completed` | Done. `progress` = 1. |
 | `failed` | A permanent error, or retries ran out. `error` explains why. |
@@ -135,11 +136,95 @@ Discards an unused upload and its file. Returns `409 INVALID_STATE` if it alread
 
 ---
 
+## YouTube sources
+
+### `POST /api/sources/youtube/inspect`
+
+Checks a link and reads the video's metadata with `yt-dlp --dump-single-json --skip-download`. **Nothing is downloaded.** Use it to show source information before the user commits.
+
+```json
+{ "url": "https://youtu.be/jNQXAC9IVRw" }
+```
+
+Accepted link forms: `youtube.com/watch?v=…` (extra parameters like `t`, `list` and `si` are ignored), `youtu.be/…`, `m.` / `music.` subdomains, `/shorts/…`, `/live/…`, `/embed/…`, `youtube-nocookie.com/embed/…`, or a bare 11-character video ID. Every form is normalized to `https://www.youtube.com/watch?v=<id>` before yt-dlp sees it.
+
+**200**
+
+```json
+{
+  "videoId": "jNQXAC9IVRw",
+  "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+  "title": "Me at the zoo",
+  "channel": "jawed",
+  "channelUrl": "https://www.youtube.com/channel/UC4QobU6STFB0P71PMvOGN5A",
+  "durationMs": 19000,
+  "uploadDate": "2005-04-24",
+  "liveStatus": "not_live",
+  "availability": "public",
+  "ageLimit": 0,
+  "viewCount": 449459176,
+  "chapters": 0,
+  "description": "The first video on YouTube…",
+  "thumbnailUrl": "/api/sources/youtube/jNQXAC9IVRw/thumbnail",
+  "formatLabel": "240p",
+  "width": 320,
+  "height": 240,
+  "fps": 15,
+  "estimatedBytes": 635110,
+  "eligible": true,
+  "ineligible": null,
+  "warnings": [],
+  "duplicateOf": null
+}
+```
+
+* `liveStatus`: `not_live` · `was_live` (a recorded livestream, **eligible**) · `is_live` · `is_upcoming` · `post_live` (ended, but YouTube is still processing the recording).
+* `eligible: false` comes with `ineligible: { code, message }`. Codes: `SOURCE_IS_LIVE`, `SOURCE_UPCOMING`, `SOURCE_PROCESSING`, `VIDEO_PRIVATE`, `VIDEO_RESTRICTED` (premium / subscriber / needs a signed-in account), `AGE_RESTRICTED`, `DRM_PROTECTED`, `MEDIA_TOO_LONG`.
+* `formatLabel` and `estimatedBytes` describe what would actually be downloaded (≤ 1080p, H.264/AAC preferred).
+* `warnings`: `RECORDED_LIVESTREAM`, `UNLISTED`, `UNKNOWN_DURATION`.
+* `thumbnailUrl` is **served by ClipForge**. The image is fetched once from `i.ytimg.com` and cached in the library, so the browser never contacts YouTube.
+* `duplicateOf` is set when a project from the same video already exists.
+
+Results are cached for 15 minutes (`CLIPFORGE_YOUTUBE_INSPECT_CACHE_S`), so creating the project right afterwards doesn't call YouTube again.
+
+### `GET /api/sources/youtube/{videoId}/thumbnail`
+Returns the cached JPEG thumbnail, or 404.
+
+### YouTube errors
+
+Inspection and import failures use the standard error envelope. `details.ytdlp` carries yt-dlp's raw `ERROR:` line for diagnostics.
+
+| Code | HTTP | Retryable | Meaning |
+|---|---|---|---|
+| `INVALID_URL` · `NOT_A_VIDEO_URL` · `UNSUPPORTED_SOURCE_HOST` | 400 | no | Bad link, a playlist or channel link, or a site other than YouTube |
+| `VIDEO_PRIVATE` | 422 | no | Private video |
+| `VIDEO_RESTRICTED` | 422 | no | Members-only, Premium, or purchase required |
+| `AGE_RESTRICTED` | 422 | no | Needs a signed-in account |
+| `GEO_RESTRICTED` | 422 | no | Not available in your region |
+| `DRM_PROTECTED` | 422 | no | DRM; never circumvented |
+| `VIDEO_UNAVAILABLE` | 422 | no | Removed, terminated, or doesn't exist |
+| `SOURCE_UPCOMING` | 422 | no | Premiere or stream hasn't started |
+| `FORMAT_UNAVAILABLE` | 422 | no | No downloadable format offered |
+| `YOUTUBE_BOT_CHECK` | 429 | no | YouTube wants a sign-in to prove you're not a bot. ClipForge won't sign in or bypass it; try again later. |
+| `RATE_LIMITED` | 429 | yes | HTTP 429 from YouTube |
+| `NETWORK_ERROR` | 502 / 504 | yes | DNS, connection, TLS, or timeout problems |
+| `NETWORK_STALLED` | — (job) | yes | A download made no progress for 120 s and was restarted |
+| `DOWNLOAD_FAILED` | 502 | yes | Any other yt-dlp failure |
+| `DISK_FULL` · `DISK_LOW` | 507 | no | Not enough space for the download |
+
+---
+
 ## Projects
 
 ### `POST /api/projects`
 
-Creates a project from an **accepted** upload and queues its processing job, in the same transaction.
+Creates a project and queues its processing job, in the same transaction. Send **exactly one** of `uploadId` (an accepted upload) or `source` (a YouTube URL):
+
+```json
+{ "source": { "type": "youtube", "url": "https://www.youtube.com/watch?v=YE7VzlLtp-4" }, "name": "Bunny clips" }
+```
+
+For YouTube, eligibility is checked again (using the cached inspection), and an ineligible video is refused with its code (422) before any project exists. The project starts with the YouTube thumbnail as its poster, and `sourceMeta` holds the title, channel, upload date, views, live status and format. The job type is `import_youtube`, with stages `download → probe → thumbnails`.
 
 ```json
 {
@@ -204,7 +289,7 @@ All projects that haven't been deleted, newest first (max 200).
 A queued job is cancelled immediately. A running job is flagged, and the worker stops within ~1 s, killing any ffmpeg process. Returns the project. `409 NOTHING_TO_CANCEL` if nothing is running.
 
 ### `POST /api/projects/{projectId}/retry`
-Re-queues a **failed** or **cancelled** project with a fresh attempt budget. Every step is idempotent, so completed work is safely redone. `409 INVALID_STATE` otherwise.
+Re-queues a **failed** or **cancelled** project with a fresh attempt budget. Every step is idempotent, so completed work is safely redone. For YouTube imports, a partially downloaded file is **resumed**, not started over. `409 INVALID_STATE` otherwise.
 
 ### `DELETE /api/projects/{projectId}` → 204
 Cancels any running job and hides the project immediately. Its files (source, thumbnails) are purged by the background maintenance pass once no job is using them.

@@ -58,6 +58,7 @@ const BASE_DURATIONS: Record<StageKey, number> = {
   reframe: 6 * SEC,
   render: 10 * SEC,
   thumbnails: 4 * SEC,
+  download: 8 * SEC,
 }
 
 export const DEFAULT_CLIP_SETTINGS: ClipSettings = {
@@ -149,6 +150,8 @@ function stageMessage(key: StageKey, p: number, rec: ProjectRecord): string {
       return `Rendering clip ${Math.min(3, 1 + Math.floor(p * 3))} of 3`
     case "thumbnails":
       return "Generating thumbnails"
+    case "download":
+      return `Downloading · ${Math.round(p * 100)}%`
   }
 }
 

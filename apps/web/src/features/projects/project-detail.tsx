@@ -5,6 +5,9 @@ import { useParams, useRouter } from "next/navigation"
 import { useMemo, useState } from "react"
 import { toast } from "sonner"
 import {
+  CalendarDays,
+  Eye,
+  Radio,
   AlertTriangle,
   ArrowLeft,
   Ban,
@@ -83,7 +86,7 @@ function ProjectDetailContent({ project }: { project: Project }) {
   const isLive = project.sourceType === "live"
   const progress = overallProgress(project)
   const stage = currentStage(project)
-  const hasSourcePreview = project.sourceType === "upload" && !isLive && "thumbnails" in project
+  const hasSourcePreview = !isLive && "thumbnails" in project
   const hasTranscript = !isLive && project.stages.some((s) => s.key === "transcribe")
 
   return (
@@ -298,7 +301,7 @@ function ProjectClips({ project }: { project: Project }) {
   }
   if (project.status === "failed" || project.status === "cancelled")
     return <EmptyState compact icon={Clapperboard} title="No clips" description="Retry processing to generate clips for this project." />
-  if (PREVIEW_FEATURES.clips && project.sourceType === "upload")
+  if (PREVIEW_FEATURES.clips && project.sourceType !== "live")
     return (
       <EmptyState
         compact
@@ -450,6 +453,10 @@ function SourceDetails({ project }: { project: Project }) {
     { icon: HardDrive, label: "Disk usage", value: formatBytes(project.storageBytes) },
     { icon: Clapperboard, label: "Clip settings", value: `${project.settings.targetDurationS}s · ${project.settings.aspect} · ${project.settings.captionStyle}` },
   ]
+  const meta = project.sourceMeta
+  if (meta?.uploadDate) rows.unshift({ icon: CalendarDays, label: "Published", value: meta.uploadDate })
+  if (typeof meta?.viewCount === "number") rows.unshift({ icon: Eye, label: "Views", value: new Intl.NumberFormat("en").format(meta.viewCount) })
+  if (meta?.liveStatus === "was_live") rows.unshift({ icon: Radio, label: "Type", value: "Recorded livestream" })
   return (
     <Card>
       <CardHeader>

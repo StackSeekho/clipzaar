@@ -17,6 +17,7 @@ const ICONS: Record<StageKey, React.ElementType> = {
   reframe: Crop,
   render: Clapperboard,
   thumbnails: Images,
+  download: Download,
 }
 
 const DESCRIPTIONS: Record<StageKey, string> = {
@@ -29,6 +30,7 @@ const DESCRIPTIONS: Record<StageKey, string> = {
   reframe: "MediaPipe face tracking for 9:16",
   render: "Captions, crop and encode",
   thumbnails: "Poster frame and preview strip",
+  download: "yt-dlp download from YouTube",
 }
 
 /** Vertical stage list with per-stage status, progress and timings. */

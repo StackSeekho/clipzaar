@@ -14,9 +14,25 @@ from clipforge.core.errors import InvalidState, NotFound
 from clipforge.core.util import new_id, now_ms
 from clipforge.db.models import Job, JobEvent, MediaAsset, Project, Upload
 from clipforge.jobs import queue
-from clipforge.jobs.handlers import PIPELINE
+from clipforge.jobs.handlers import PIPELINES
+from clipforge.media.youtube import YouTubeError
+from clipforge.services import youtube_sources
+from clipforge.storage.library import Library
 
-RETRYABLE_CODES = {"FFMPEG_FAILED", "FFMPEG_KILLED", "FFMPEG_TIMEOUT", "WORKER_LOST", "INTERNAL", "DISK_LOW", "PROBE_TIMEOUT"}
+RETRYABLE_CODES = {
+    "FFMPEG_FAILED",
+    "FFMPEG_KILLED",
+    "FFMPEG_TIMEOUT",
+    "WORKER_LOST",
+    "INTERNAL",
+    "DISK_LOW",
+    "PROBE_TIMEOUT",
+    "NETWORK_ERROR",
+    "NETWORK_STALLED",
+    "RATE_LIMITED",
+    "DOWNLOAD_FAILED",
+    "PROCESS_TIMEOUT",
+}
 
 
 def media_url(asset_id: str) -> str:
@@ -58,6 +74,41 @@ def create_from_upload(s: Session, settings: Settings, upload_id: str, name: str
     upload.project_id = project.id
     s.flush()
     queue.enqueue(s, type="ingest_upload", project_id=project.id, payload={"upload_id": upload.id}, max_attempts=settings.job_max_attempts)
+    return project
+
+
+def create_from_youtube(s: Session, settings: Settings, lib: Library, url: str, name: str | None, clip_settings: ClipSettingsIn) -> Project:
+    """Re-check eligibility (cached inspection), then create the project and queue the import."""
+    info = youtube_sources.inspect(url, settings, lib)
+    if not info.eligible:
+        raise YouTubeError(info.ineligible_message or "This video can't be imported.", code=info.ineligible_code or "NOT_ELIGIBLE")
+    ts = now_ms()
+    meta = info.to_dict()
+    meta["streams"] = 2  # bv*+ba is the common case; only used to label progress
+    project = Project(
+        id=new_id("prj"),
+        name=(name or info.title).strip()[:200] or "YouTube video",
+        source_type="youtube",
+        source_url=info.url,
+        external_id=info.video_id,
+        source_meta=meta,
+        status="queued",
+        settings=clip_settings.model_dump(by_alias=True),
+        duration_ms=info.duration_ms,
+        width=info.width,
+        height=info.height,
+        fps=info.fps,
+        size_bytes=info.estimated_bytes,
+        warnings=list(info.warnings),
+        created_at=ts,
+        updated_at=ts,
+    )
+    s.add(project)
+    s.flush()
+    thumb = lib.thumbs_dir(project.id) / "youtube.jpg"
+    if youtube_sources.copy_thumbnail(lib, info.video_id, thumb):
+        s.add(MediaAsset(id=new_id("ast"), project_id=project.id, kind="source_thumbnail", rel_path=lib.rel(thumb), mime="image/jpeg", size_bytes=thumb.stat().st_size, created_at=ts))
+    queue.enqueue(s, type="import_youtube", project_id=project.id, payload={"url": info.url, "video_id": info.video_id}, max_attempts=settings.job_max_attempts)
     return project
 
 
@@ -126,10 +177,11 @@ def job_out(job: Job, project_name: str | None = None) -> JobOut:
     )
 
 
-def _stages(s: Session, job: Job | None) -> list[StageOut]:
-    keys = [k for k, _ in PIPELINE]
+def _stages(s: Session, job: Job | None, source_type: str) -> list[StageOut]:
+    specs = PIPELINES[job.type] if job and job.type in PIPELINES else PIPELINES["import_youtube" if source_type == "youtube" else "ingest_upload"]
+    keys = [st.key for st in specs]
     if job is None:
-        return [StageOut(key=k, label=label, state="pending", progress=0) for k, label in PIPELINE]
+        return [StageOut(key=st.key, label=st.label, state="pending", progress=0) for st in specs]
     # Stage start times come from the job's event log (kind="stage").
     starts: dict[str, int] = {}
     for stage, ts in s.execute(select(JobEvent.stage, func.max(JobEvent.ts)).where(JobEvent.job_id == job.id, JobEvent.kind == "stage").group_by(JobEvent.stage)).all():
@@ -137,30 +189,29 @@ def _stages(s: Session, job: Job | None) -> list[StageOut]:
             starts[stage] = ts
     current = keys.index(job.stage) if job.stage in keys else -1
     out: list[StageOut] = []
-    for i, (key, label) in enumerate(PIPELINE):
+    for i, st in enumerate(specs):
         nxt = keys[i + 1] if i + 1 < len(keys) else None
         finished = starts.get(nxt) if nxt else job.finished_at
         if job.status == "completed" or i < current:
-            out.append(StageOut(key=key, label=label, state="done", progress=1, started_at=starts.get(key), finished_at=finished))
+            out.append(StageOut(key=st.key, label=st.label, state="done", progress=1, started_at=starts.get(st.key), finished_at=finished))
         elif i == current and job.status in ("preparing", "processing"):
-            # Map overall job progress into this stage's share.
-            lo = {"ingest": 0.0, "probe": 0.12, "thumbnails": 0.3}[key]
-            hi = {"ingest": 0.12, "probe": 0.3, "thumbnails": 1.0}[key]
-            frac = max(0.0, min(1.0, (job.progress - lo) / (hi - lo)))
-            out.append(StageOut(key=key, label=label, state="running", progress=frac, message=job.message, started_at=starts.get(key)))
+            frac = max(0.0, min(1.0, (job.progress - st.lo) / (st.hi - st.lo)))
+            out.append(StageOut(key=st.key, label=st.label, state="running", progress=frac, message=job.message, started_at=starts.get(st.key)))
+        elif i == current and job.status == "queued" and job.error_code:
+            out.append(StageOut(key=st.key, label=st.label, state="running", progress=0, message=job.message, started_at=starts.get(st.key)))
         elif i == current and job.status in ("failed", "cancelled"):
-            out.append(StageOut(key=key, label=label, state="failed", progress=0, message=job.error_message or job.message, started_at=starts.get(key)))
+            out.append(StageOut(key=st.key, label=st.label, state="failed", progress=0, message=job.error_message or job.message, started_at=starts.get(st.key)))
         elif i == 0 and job.status in ("failed", "cancelled") and current == -1:
-            out.append(StageOut(key=key, label=label, state="failed", progress=0, message=job.error_message or job.message))
+            out.append(StageOut(key=st.key, label=st.label, state="failed", progress=0, message=job.error_message or job.message))
         else:
-            out.append(StageOut(key=key, label=label, state="pending", progress=0))
+            out.append(StageOut(key=st.key, label=st.label, state="pending", progress=0))
     return out
 
 
 def project_out(s: Session, p: Project) -> ProjectOut:
     job = latest_job(p)
     source = next((a for a in p.assets if a.kind == "source"), None)
-    poster = next((a for a in p.assets if a.kind == "poster"), None)
+    poster = next((a for a in p.assets if a.kind == "poster"), None) or next((a for a in p.assets if a.kind == "source_thumbnail"), None)
     thumbs = sorted((a for a in p.assets if a.kind == "thumbnail"), key=lambda a: a.t_ms or 0)
     storage = sum(a.size_bytes for a in p.assets) or (p.size_bytes or 0)
     error = None
@@ -172,10 +223,13 @@ def project_out(s: Session, p: Project) -> ProjectOut:
         name=p.name,
         source_type=p.source_type,
         source_url=p.source_url,
+        channel=(p.source_meta or {}).get("channel"),
+        external_id=p.external_id,
+        source_meta=camelize(_public_meta(p.source_meta)),
         file_name=p.original_filename,
         status=p.status,  # type: ignore[arg-type]
         current_stage=p.current_stage,
-        stages=_stages(s, job),
+        stages=_stages(s, job, p.source_type),
         duration_ms=p.duration_ms or 0,
         resolution=f"{p.width}×{p.height}" if p.width and p.height else "—",
         width=p.width,
@@ -211,3 +265,10 @@ def asset(s: Session, asset_id: str) -> MediaAsset:
     if p is None or p.deleted_at:
         raise NotFound("Media not found.")
     return a
+
+
+def _public_meta(meta: dict | None) -> dict | None:
+    if not meta:
+        return None
+    keep = ("video_id", "title", "channel", "channel_url", "upload_date", "live_status", "availability", "view_count", "chapters", "format_label", "estimated_bytes", "description")
+    return {k: meta.get(k) for k in keep}

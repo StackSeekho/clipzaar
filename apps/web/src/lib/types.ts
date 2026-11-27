@@ -24,6 +24,7 @@ export type StageKey =
   | "reframe"
   | "render"
   | "thumbnails"
+  | "download"
 
 export type StageState = "pending" | "running" | "done" | "failed" | "skipped"
 
@@ -100,6 +101,8 @@ export interface Project {
   sourceVideoUrl?: string | null
   thumbnails?: Thumbnail[]
   job?: Job | null
+  externalId?: string | null
+  sourceMeta?: SourceMeta | null
 }
 
 export interface Thumbnail {
@@ -193,7 +196,7 @@ export interface Clip {
 
 export type JobStatus = "queued" | "preparing" | "processing" | "completed" | "failed" | "cancelled"
 export type ResourceClass = "io" | "ffmpeg" | "ml" | "cv" | "live" | "system"
-export type JobType = StageKey | "export" | "live_capture" | "gc" | "ingest_upload"
+export type JobType = StageKey | "export" | "live_capture" | "gc" | "ingest_upload" | "import_youtube"
 
 export interface Job {
   id: string
@@ -318,12 +321,42 @@ export interface YouTubeInspectResult {
   url: string
   videoId: string
   title: string
-  channel: string
-  durationMs: number
-  uploadDate: string
-  liveStatus: "not_live" | "was_live" | "is_live" | "is_upcoming"
+  channel: string | null
+  durationMs: number | null
+  uploadDate: string | null
+  liveStatus: "not_live" | "was_live" | "is_live" | "is_upcoming" | "post_live"
   chapters: number
   hue: number
+  // Real backend (Phase 3)
+  channelUrl?: string | null
+  availability?: string | null
+  ageLimit?: number
+  viewCount?: number | null
+  description?: string | null
+  thumbnailUrl?: string | null
+  formatLabel?: string | null
+  width?: number | null
+  height?: number | null
+  estimatedBytes?: number | null
+  eligible?: boolean
+  ineligible?: { code: string; message: string } | null
+  warnings?: string[]
+  duplicateOf?: { project_id: string; name: string } | null
+}
+
+export interface SourceMeta {
+  videoId?: string
+  title?: string
+  channel?: string | null
+  channelUrl?: string | null
+  uploadDate?: string | null
+  liveStatus?: string
+  availability?: string | null
+  viewCount?: number | null
+  chapters?: number
+  formatLabel?: string | null
+  estimatedBytes?: number | null
+  description?: string | null
 }
 
 export interface DashboardSummary {

@@ -1,8 +1,11 @@
-"""Job handlers. Phase 2 has one pipeline: `ingest_upload`.
+"""Job handlers. Every source type gets its media into `projects/<id>/source/`, then
+runs the same analysis stages:
 
-    preparing  · ingest      move the upload into the project's source folder
-    preparing  · probe       ffprobe metadata extraction + validation
-    processing · thumbnails  poster frame + evenly spaced thumbnail strip
+    ingest_upload    preparing · ingest    move the upload into the project
+    import_youtube   preparing · download  yt-dlp download (resumable)
+    ──────────────── shared ─────────────────────────────────────────────
+                     preparing · probe       ffprobe metadata extraction + validation
+                     processing · thumbnails poster frame + thumbnail strip
 
 Every step is idempotent so a retried or reclaimed job can safely run again.
 """
@@ -11,21 +14,34 @@ from __future__ import annotations
 
 import hashlib
 import mimetypes
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import delete, select
 
-from clipforge.core.errors import UnsupportedMedia
+from clipforge.core.errors import DiskLow, UnsupportedMedia
 from clipforge.core.util import new_id, now_ms
 from clipforge.db.models import MediaAsset, Project, Upload
 from clipforge.db.session import read_session, write_session
 from clipforge.jobs.worker import Handler, JobContext
-from clipforge.media import ffmpeg
+from clipforge.media import ffmpeg, youtube
 from clipforge.media.probe import probe, validate
-from clipforge.storage.library import atomic_move
+from clipforge.storage.library import atomic_move, remove_tree
 
-PIPELINE: list[tuple[str, str]] = [("ingest", "Import"), ("probe", "Extract metadata"), ("thumbnails", "Thumbnails")]
+
+@dataclass(frozen=True)
+class StageSpec:
+    key: str
+    label: str
+    lo: float  # share of overall job progress
+    hi: float
+
+
+PIPELINES: dict[str, list[StageSpec]] = {
+    "ingest_upload": [StageSpec("ingest", "Import", 0.0, 0.12), StageSpec("probe", "Extract metadata", 0.12, 0.3), StageSpec("thumbnails", "Thumbnails", 0.3, 1.0)],
+    "import_youtube": [StageSpec("download", "Download", 0.0, 0.75), StageSpec("probe", "Extract metadata", 0.75, 0.82), StageSpec("thumbnails", "Thumbnails", 0.82, 1.0)],
+}
 
 
 def _sha256(path: Path, chunk: int = 4 * 1024 * 1024) -> str:
@@ -36,81 +52,176 @@ def _sha256(path: Path, chunk: int = 4 * 1024 * 1024) -> str:
     return h.hexdigest()
 
 
-def ingest_upload(ctx: JobContext) -> dict[str, Any]:
-    settings, lib = ctx.settings, ctx.library
-    project_id = ctx.job.project_id
-    assert project_id, "ingest_upload requires a project"
-
-    # 1 · ingest ------------------------------------------------------------------
-    ctx.stage("ingest", "Importing source file", progress=0.02)
+def _load(project_id: str) -> tuple[Project, MediaAsset | None]:
     with read_session() as s:
         project = s.get(Project, project_id)
         if project is None or project.deleted_at:
             raise UnsupportedMedia("The project was deleted.", code="PROJECT_DELETED")
-        upload = s.get(Upload, project.upload_id) if project.upload_id else None
         source = s.execute(select(MediaAsset).where(MediaAsset.project_id == project_id, MediaAsset.kind == "source")).scalar_one_or_none()
+        return project, source
 
+
+def _register_source(project_id: str, path: Path, sha256: str | None, ctx: JobContext) -> None:
+    with write_session() as s:
+        s.add(
+            MediaAsset(
+                id=new_id("ast"),
+                project_id=project_id,
+                kind="source",
+                rel_path=ctx.library.rel(path),
+                mime=mimetypes.guess_type(path.name)[0] or "video/mp4",
+                size_bytes=path.stat().st_size,
+                sha256=sha256,
+                created_at=now_ms(),
+            )
+        )
+
+
+def _existing_source(ctx: JobContext, source: MediaAsset | None) -> Path | None:
     if source is None:
+        return None
+    path = ctx.library.abs(source.rel_path)
+    if not path.exists():
+        raise UnsupportedMedia("The source video is missing from the library.", code="SOURCE_MISSING")
+    return path
+
+
+# -- source stages ----------------------------------------------------------------
+
+
+def ingest_upload(ctx: JobContext) -> dict[str, Any]:
+    lib = ctx.library
+    project_id = ctx.job.project_id
+    assert project_id, "ingest_upload requires a project"
+    stages = PIPELINES["ingest_upload"]
+
+    ctx.stage("ingest", "Importing source file", progress=0.02)
+    project, source = _load(project_id)
+    source_path = _existing_source(ctx, source)
+    if source_path is None:
+        with read_session() as s:
+            upload = s.get(Upload, project.upload_id) if project.upload_id else None
         if upload is None:
             raise UnsupportedMedia("The uploaded file for this project no longer exists.", code="SOURCE_MISSING")
-        ext = Path(upload.rel_path).suffix.lower()
-        dst = lib.source_dir(project_id) / f"source{ext}"
+        dst = lib.source_dir(project_id) / f"source{Path(upload.rel_path).suffix.lower()}"
         src = lib.abs(upload.rel_path)
         if src.exists():
             atomic_move(src, dst)
         if not dst.exists():
             raise UnsupportedMedia("The uploaded file is missing from the library (was it deleted?).", code="SOURCE_MISSING")
+        _register_source(project_id, dst, upload.sha256, ctx)
         with write_session() as s:
-            s.add(
-                MediaAsset(
-                    id=new_id("ast"),
-                    project_id=project_id,
-                    kind="source",
-                    rel_path=lib.rel(dst),
-                    mime=mimetypes.guess_type(dst.name)[0] or "video/mp4",
-                    size_bytes=dst.stat().st_size,
-                    sha256=upload.sha256,
-                    created_at=now_ms(),
-                )
-            )
             up = s.get(Upload, upload.id)
             if up:
-                up.rel_path = lib.rel(dst)
-                up.status = "consumed"
+                up.rel_path, up.status = lib.rel(dst), "consumed"
         source_path = dst
-    else:
-        source_path = lib.abs(source.rel_path)
-        if not source_path.exists():
-            raise UnsupportedMedia("The source video is missing from the library.", code="SOURCE_MISSING")
-    ctx.progress(0.1, "Source imported", force=True)
+    ctx.progress(stages[0].hi - 0.02, "Source imported", force=True)
+    return analyze(ctx, project_id, source_path, stages[1], stages[2])
 
-    # 2 · probe -------------------------------------------------------------------
-    ctx.stage("probe", "Reading streams with ffprobe", progress=0.12)
+
+def import_youtube(ctx: JobContext) -> dict[str, Any]:
+    settings, lib = ctx.settings, ctx.library
+    project_id = ctx.job.project_id
+    assert project_id, "import_youtube requires a project"
+    stages = PIPELINES["import_youtube"]
+    dl = stages[0]
+
+    project, source = _load(project_id)
+    meta = project.source_meta or {}
+    label = meta.get("format_label") or "video"
+    ctx.stage("download", f"Connecting to YouTube ({label})", progress=0.01)
+
+    source_path = _existing_source(ctx, source)
+    if source_path is None:
+        estimated = meta.get("estimated_bytes")
+        if estimated:
+            try:
+                lib.ensure_free(int(estimated * 1.15), settings.min_free_bytes)
+            except DiskLow as e:
+                raise DiskLow(e.message, details=e.details, retryable=False) from None
+        work = lib.project_dir(project_id) / "download"  # kept across attempts so yt-dlp can resume .part files
+
+        def on_progress(frac: float, p: youtube.DownloadProgress) -> None:
+            if p.phase == "merging":
+                msg = "Merging video and audio"
+            else:
+                done = _mb(p.downloaded)
+                total = f" of {_mb(p.total)}" if p.total else ""
+                speed = f" · {_mb(p.speed)}/s" if p.speed else ""
+                eta = f" · {_eta(p.eta)} left" if p.eta else ""
+                part = f" · stream {p.stream}/{p.streams}" if p.streams > 1 else ""
+                msg = f"Downloading {label} · {done}{total}{speed}{eta}{part}"
+            ctx.progress(dl.lo + (dl.hi - dl.lo - 0.03) * frac, msg)
+
+        downloaded = youtube.download(
+            project.source_url or "",
+            work,
+            cmd=_ytdlp_cmd(ctx),
+            estimated_bytes=estimated,
+            streams=int(meta.get("streams") or 2),
+            on_progress=on_progress,
+            is_cancelled=ctx.is_cancelled,
+            timeout_s=settings.youtube_download_timeout_s,
+            stall_s=settings.youtube_stall_s,
+        )
+        ctx.progress(dl.hi - 0.02, "Verifying download", force=True)
+        dst = lib.source_dir(project_id) / f"source{downloaded.suffix.lower()}"
+        atomic_move(downloaded, dst)
+        _register_source(project_id, dst, _sha256(dst), ctx)
+        remove_tree(work)
+        source_path = dst
+    ctx.progress(dl.hi, "Download complete", force=True)
+    return analyze(ctx, project_id, source_path, stages[1], stages[2])
+
+
+def _ytdlp_cmd(ctx: JobContext) -> list[str]:
+    s = ctx.settings
+    return youtube.base_command(s.ytdlp_cmd, s.ytdlp_js_runtime, s.ffmpeg_bin)
+
+
+def _mb(n: float | int | None) -> str:
+    n = float(n or 0)
+    return f"{n / 1024**3:.2f} GB" if n >= 1024**3 else f"{n / 1024**2:.1f} MB"
+
+
+def _eta(seconds: float | None) -> str:
+    s = int(seconds or 0)
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+
+
+# -- shared analysis ------------------------------------------------------------------
+
+
+def analyze(ctx: JobContext, project_id: str, source_path: Path, probe_stage: StageSpec, thumb_stage: StageSpec) -> dict[str, Any]:
+    settings, lib = ctx.settings, ctx.library
+
+    ctx.stage("probe", "Reading streams with ffprobe", progress=probe_stage.lo)
     info = probe(source_path, ffprobe_bin=settings.ffprobe_bin, timeout_s=settings.probe_timeout_s)
     warnings = validate(info, min_duration_s=settings.min_duration_s, max_duration_s=settings.max_duration_s, max_dimension=settings.max_dimension)
     with write_session() as s:
         p = s.get(Project, project_id)
         assert p is not None
+        source_warnings = [w for w in (p.warnings or []) if w.split(":")[0] in ("RECORDED_LIVESTREAM", "UNLISTED", "UNKNOWN_DURATION")]
         p.media = info.to_dict()
         p.duration_ms = info.duration_ms
         p.width, p.height = info.video.width, info.video.height
         p.fps = info.video.fps
         p.has_audio = info.has_audio
         p.size_bytes = info.size_bytes
-        p.warnings = warnings
+        p.warnings = source_warnings + warnings
         p.updated_at = now_ms()
     for w in warnings:
         ctx.log(f"warning: {w}")
-    ctx.progress(0.25, f"{info.video.width}×{info.video.height} · {info.video.fps:g} fps · {info.duration_ms / 1000:.1f}s", force=True)
+    ctx.progress(probe_stage.hi - 0.01, f"{info.video.width}×{info.video.height} · {info.video.fps:g} fps · {info.duration_ms / 1000:.1f}s", force=True)
 
-    # 3 · thumbnails -------------------------------------------------------------
-    ctx.stage("thumbnails", "Generating thumbnails", status="processing", progress=0.3)
+    ctx.stage("thumbnails", "Generating thumbnails", status="processing", progress=thumb_stage.lo)
     thumbs_dir = lib.thumbs_dir(project_id)
     times = ffmpeg.thumbnail_times(info.duration_ms, settings.thumbnail_count)
     frames: list[tuple[str, Path, int, int]] = [("poster", thumbs_dir / "poster.jpg", ffmpeg.poster_time(info.duration_ms), settings.poster_width)]
     frames += [("thumbnail", thumbs_dir / f"thumb_{i:02d}.jpg", t, settings.thumbnail_width) for i, t in enumerate(times)]
 
     produced: list[MediaAsset] = []
+    span = thumb_stage.hi - thumb_stage.lo - 0.02
     for i, (kind, path, t_ms, width) in enumerate(frames):
         ctx.check_cancelled()
         ffmpeg.extract_frame(settings.ffmpeg_bin, source_path, path, t_ms, width, is_cancelled=ctx.is_cancelled)
@@ -118,7 +229,7 @@ def ingest_upload(ctx: JobContext) -> dict[str, Any]:
         produced.append(
             MediaAsset(id=new_id("ast"), project_id=project_id, kind=kind, rel_path=lib.rel(path), mime="image/jpeg", size_bytes=path.stat().st_size, width=w, height=h, t_ms=t_ms, created_at=now_ms())
         )
-        ctx.progress(0.3 + 0.68 * (i + 1) / len(frames), f"Thumbnail {i + 1} of {len(frames)}")
+        ctx.progress(thumb_stage.lo + span * (i + 1) / len(frames), f"Thumbnail {i + 1} of {len(frames)}")
 
     with write_session() as s:
         # Replace thumbnails from earlier attempts.
@@ -151,4 +262,4 @@ def _jpeg_size(path: Path) -> tuple[int | None, int | None]:
     return None, None
 
 
-HANDLERS: dict[str, Handler] = {"ingest_upload": ingest_upload}
+HANDLERS: dict[str, Handler] = {"ingest_upload": ingest_upload, "import_youtube": import_youtube}

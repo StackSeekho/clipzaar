@@ -7,70 +7,33 @@ group so cancellation can kill the whole tree, and keep a tail of stderr for err
 from __future__ import annotations
 
 import os
-import signal
 import subprocess
-import threading
-from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
-from clipforge.core.errors import JobCancelled, ToolFailed, ToolMissing
+from clipforge.core import proc
+from clipforge.core.errors import ToolFailed, ToolMissing
 
 CancelCheck = Callable[[], bool]
 
 
-def run(args: list[str], *, timeout_s: float, is_cancelled: CancelCheck | None = None, poll_s: float = 0.25) -> None:
-    """Run a tool, killing its process group on timeout or cancellation."""
+def run(args: list[str], *, timeout_s: float, is_cancelled: CancelCheck | None = None) -> None:
+    """Run an FFmpeg tool; non-zero exit → ToolFailed with the stderr tail."""
     try:
-        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
-    except FileNotFoundError as e:
-        raise ToolMissing(f"{args[0]} was not found. Install FFmpeg with `brew install ffmpeg`.") from e
-
-    tail: deque[str] = deque(maxlen=40)
-
-    def _drain() -> None:
-        assert proc.stderr is not None
-        for line in iter(proc.stderr.readline, b""):
-            tail.append(line.decode(errors="replace").rstrip())
-
-    reader = threading.Thread(target=_drain, daemon=True)
-    reader.start()
-    waited = 0.0
-    try:
-        while True:
-            try:
-                proc.wait(timeout=poll_s)
-                break
-            except subprocess.TimeoutExpired:
-                waited += poll_s
-                if is_cancelled and is_cancelled():
-                    _kill(proc)
-                    raise JobCancelled("Cancelled by user") from None
-                if waited >= timeout_s:
-                    _kill(proc)
-                    raise ToolFailed(f"{Path(args[0]).name} timed out after {int(timeout_s)}s", code="FFMPEG_TIMEOUT") from None
-    finally:
-        reader.join(timeout=2)
-
-    if proc.returncode != 0:
-        killed = proc.returncode < 0
+        result = proc.run(args, timeout_s=timeout_s, is_cancelled=is_cancelled)
+    except ToolMissing as e:
+        raise ToolMissing(f"{Path(args[0]).name} was not found. Install FFmpeg with `brew install ffmpeg`.") from e
+    except ToolFailed as e:
+        if e.code == "PROCESS_TIMEOUT":
+            raise ToolFailed(e.message, code="FFMPEG_TIMEOUT") from None
+        raise
+    if result.returncode != 0:
+        killed = result.returncode < 0
         raise ToolFailed(
-            f"{Path(args[0]).name} {'was killed by signal ' + str(-proc.returncode) if killed else 'exited with code ' + str(proc.returncode)}",
+            f"{Path(args[0]).name} {'was killed by signal ' + str(-result.returncode) if killed else 'exited with code ' + str(result.returncode)}",
             code="FFMPEG_KILLED" if killed else "FFMPEG_FAILED",
-            details={"stderr": "\n".join(tail)[-2000:]},
+            details={"stderr": result.stderr[-2000:]},
         )
-
-
-def _kill(proc: subprocess.Popen[bytes]) -> None:
-    try:
-        os.killpg(proc.pid, signal.SIGTERM)
-        proc.wait(timeout=5)
-    except (ProcessLookupError, subprocess.TimeoutExpired):
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        proc.wait()
 
 
 def thumbnail_times(duration_ms: int, count: int) -> list[int]:

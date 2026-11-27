@@ -44,6 +44,8 @@ class Project(Base):
     name: Mapped[str] = mapped_column(String(200))
     source_type: Mapped[str] = mapped_column(String(16))  # upload | youtube | live
     source_url: Mapped[str | None] = mapped_column(String(2048))
+    external_id: Mapped[str | None] = mapped_column(String(64))  # e.g. YouTube video id
+    source_meta: Mapped[dict[str, Any] | None] = mapped_column(JSON)  # title, channel, upload date, live status… from the source
     original_filename: Mapped[str | None] = mapped_column(String(512))
     upload_id: Mapped[str | None] = mapped_column(String(40))
     status: Mapped[str] = mapped_column(String(16))  # queued | processing | ready | failed | cancelled
@@ -67,7 +69,7 @@ class Project(Base):
     assets: Mapped[list[MediaAsset]] = relationship(back_populates="project", cascade="all, delete-orphan", order_by="MediaAsset.created_at")
     jobs: Mapped[list[Job]] = relationship(back_populates="project", cascade="all, delete-orphan", order_by="Job.created_at")
 
-    __table_args__ = (Index("ix_projects_created", "created_at"), Index("ix_projects_status", "status"))
+    __table_args__ = (Index("ix_projects_created", "created_at"), Index("ix_projects_status", "status"), Index("ix_projects_external", "source_type", "external_id"))
 
 
 class MediaAsset(Base):
@@ -75,7 +77,7 @@ class MediaAsset(Base):
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
-    kind: Mapped[str] = mapped_column(String(16))  # source | poster | thumbnail
+    kind: Mapped[str] = mapped_column(String(24))  # source | poster | thumbnail | source_thumbnail
     rel_path: Mapped[str] = mapped_column(String(1024), unique=True)
     mime: Mapped[str] = mapped_column(String(64))
     size_bytes: Mapped[int] = mapped_column(Integer)

@@ -5,7 +5,7 @@
  *  - sends X-ClipForge-Client, required on state-changing requests
  *  - maps the `{ error: { code, message, retryable } }` envelope to ApiError
  */
-import type { DashboardSummary, HealthCheck, Job, Project, ProjectEvent, StorageSummary, UploadResult, UsageSummary, WorkerSlot } from "@/lib/types"
+import type { DashboardSummary, HealthCheck, Job, Project, ProjectEvent, StorageSummary, UploadResult, UsageSummary, WorkerSlot, YouTubeInspectResult } from "@/lib/types"
 import type { CreateProjectInput } from "@/lib/mock/db"
 import { ApiError } from "./errors"
 
@@ -38,6 +38,12 @@ async function http<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T
 }
 
+function hueOf(id: string): number {
+  let h = 0
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) % 360
+  return h
+}
+
 function safeJson(text: string): unknown {
   try {
     return JSON.parse(text)
@@ -66,8 +72,17 @@ export const httpApi = {
   getProject: async (id: string): Promise<Project> => normalizeProject(await http<Project>(`/api/projects/${encodeURIComponent(id)}`)),
   projectEvents: (id: string) => http<ProjectEvent[]>(`/api/projects/${encodeURIComponent(id)}/events`),
   createProject: async (input: CreateProjectInput): Promise<Project> => {
-    if (!input.uploadId) throw new ApiError("NOT_AVAILABLE", "Only uploaded videos can be processed in this phase.")
-    return normalizeProject(await http<Project>("/api/projects", { method: "POST", body: JSON.stringify({ uploadId: input.uploadId, name: input.name, settings: input.settings }) }))
+    let source: Record<string, unknown>
+    if (input.sourceType === "youtube" && input.sourceUrl) source = { source: { type: "youtube", url: input.sourceUrl } }
+    else if (input.uploadId) source = { uploadId: input.uploadId }
+    else throw new ApiError("NOT_AVAILABLE", "Live capture arrives in a later phase.")
+    return normalizeProject(await http<Project>("/api/projects", { method: "POST", body: JSON.stringify({ ...source, name: input.name, settings: input.settings }) }))
+  },
+
+  /** Validate a YouTube URL and read its metadata with yt-dlp (no download). */
+  inspectYouTube: async (url: string): Promise<YouTubeInspectResult> => {
+    const r = await http<YouTubeInspectResult>("/api/sources/youtube/inspect", { method: "POST", body: JSON.stringify({ url }) })
+    return { ...r, thumbnailUrl: absoluteUrl(r.thumbnailUrl), hue: hueOf(r.videoId) }
   },
   cancelProject: async (id: string) => {
     await http(`/api/projects/${encodeURIComponent(id)}/cancel`, { method: "POST" })

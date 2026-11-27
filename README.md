@@ -11,12 +11,12 @@ docs/      architecture (Phase 0), API reference, implementation notes
 ## Run locally
 
 ```bash
-brew install uv ffmpeg pnpm
+brew install uv ffmpeg pnpm deno
 cp apps/api/.env.example apps/api/.env
 (cd apps/api && uv run clipforge serve --reload)   # API on :8000
 pnpm --dir apps/web install && pnpm --dir apps/web dev   # UI on :3000
 ```
 
-Open http://localhost:3000 → **New project → Upload videos**.
+Open http://localhost:3000 → **New project** → upload videos or paste a YouTube link.
 
-Status: Phase 1 (UI) and Phase 2 (upload and processing infrastructure) are done. See [docs/README.md](docs/README.md).
+Status: Phase 1 (UI), Phase 2 (upload and processing infrastructure) and Phase 3 (YouTube import) are done. See [docs/README.md](docs/README.md).

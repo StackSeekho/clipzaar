@@ -11,10 +11,13 @@ const WEIGHTS: Record<Stage["key"], number> = {
   reframe: 0.06,
   render: 0.1,
   thumbnails: 0.6,
+  download: 0.7,
 }
 
 export function overallProgress(project: Project): number {
   if (project.status === "ready") return 1
+  // Real backend: the job reports overall progress directly.
+  if (project.job) return Math.min(1, Math.max(0, project.job.progress))
   if (!project.stages.length) return 0
   let total = 0
   for (const s of project.stages) {

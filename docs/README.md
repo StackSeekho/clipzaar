@@ -36,6 +36,7 @@ Everything runs on the user's Mac. It uses no paid APIs, no hosted inference, an
 | Document | Contents |
 |----------|----------|
 | [API Reference](api.md) | Every endpoint in the implemented API, with request/response examples, error codes and statuses |
+| [Phase 3 Implementation](phase-3-implementation.md) | YouTube import: eligibility and access policy, download, progress, resume, errors, real-video test results |
 | [Phase 2 Implementation](phase-2-implementation.md) | How to run it, backend layout, upload flow, job pipeline, failure handling, frontend integration, changes from this design, tests |
 
 ## Guiding principles

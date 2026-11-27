@@ -42,6 +42,14 @@ class Settings(BaseSettings):
     ffprobe_bin: str = "ffprobe"
     probe_timeout_s: int = 60
 
+    # YouTube (yt-dlp). Command defaults to this venv's `python -m yt_dlp`.
+    ytdlp_cmd: list[str] | None = None
+    ytdlp_js_runtime: str | None = "auto"  # auto → deno if installed; or "deno:/path", "node:/path", "none"
+    youtube_inspect_timeout_s: int = 60
+    youtube_download_timeout_s: int = 6 * 3600
+    youtube_stall_s: int = 120  # kill and retry a download that makes no progress for this long
+    youtube_inspect_cache_s: int = 900
+
     # Jobs
     embedded_worker: bool = True
     worker_concurrency: int = 2
